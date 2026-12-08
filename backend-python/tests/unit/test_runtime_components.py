@@ -6,14 +6,11 @@ from fastapi import Request
 from starlette.datastructures import Headers
 
 from bovis.api.middleware import _is_valid_request_id, _select_request_id
-from bovis.api.problem_details import (
-    ConflictError,
-    DomainError,
-    ProblemDetail,
-    UnauthorizedError,
-    ValidationError,
-    exception_to_problem,
-)
+from bovis.api.problem_details import exception_to_problem
+from bovis.api.schemas.errors import ProblemResponse
+from bovis.domain.cattle import CattleNumberConflictError
+from bovis.domain.errors import DomainError, ValidationError
+from bovis.domain.identity import AuthenticationError
 from bovis.infrastructure.logging import (
     REDACTED,
     redact_database_url,
@@ -82,25 +79,25 @@ class TestProblemDetailMapping:
     """Exceptions map to canonical problem-detail responses."""
 
     def test_domain_error_maps_to_problem(self) -> None:
-        error = ConflictError("cattle number in use", request_id="req-1")
-        problem = exception_to_problem(error)
-        assert isinstance(problem, ProblemDetail)
+        error = CattleNumberConflictError("cattle number in use")
+        problem = exception_to_problem(error, request_id="req-1")
+        assert isinstance(problem, ProblemResponse)
         assert problem.status == 409
-        assert problem.code == "CONFLICT"
+        assert problem.code == "CATTLE_NUMBER_CONFLICT"
         assert problem.detail == "cattle number in use"
         assert problem.request_id == "req-1"
 
-    def test_validation_error_maps_to_422(self) -> None:
+    def test_business_validation_error_maps_to_400(self) -> None:
         error = ValidationError("invalid weight")
         problem = exception_to_problem(error)
-        assert problem.status == 422
+        assert problem.status == 400
         assert problem.code == "VALIDATION_ERROR"
 
     def test_unauthorized_error_maps_to_401(self) -> None:
-        error = UnauthorizedError("invalid credentials")
+        error = AuthenticationError("invalid credentials")
         problem = exception_to_problem(error)
         assert problem.status == 401
-        assert problem.code == "UNAUTHORIZED"
+        assert problem.code == "AUTHENTICATION_FAILED"
 
     def test_unknown_exception_maps_to_500(self) -> None:
         problem = exception_to_problem(RuntimeError("boom"), request_id="req-2")
@@ -109,13 +106,11 @@ class TestProblemDetailMapping:
         assert "boom" not in problem.detail
         assert problem.request_id == "req-2"
 
-    def test_domain_error_subclasses_must_define_codes(self) -> None:
+    def test_unknown_domain_code_preserves_business_error_fallback(self) -> None:
         class CustomError(DomainError):
-            status_code = 418
-            error_code = "TEAPOT"
-            title = "Teapot"
+            code = "CUSTOM_BUSINESS_ERROR"
 
         error = CustomError("short and stout")
         problem = exception_to_problem(error)
-        assert problem.status == 418
-        assert problem.code == "TEAPOT"
+        assert problem.status == 400
+        assert problem.code == "CUSTOM_BUSINESS_ERROR"

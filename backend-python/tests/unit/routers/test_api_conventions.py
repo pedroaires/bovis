@@ -8,13 +8,13 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
 from bovis.api.main import create_app
-from bovis.api.problem_details import ConflictError, exception_to_problem
+from bovis.api.problem_details import exception_to_problem
 from bovis.api.schemas.identity import UpdateUserRequest
 from bovis.api.schemas.treatment import MedicationUpdateRequest
 from bovis.application.context import CommandContext
 from bovis.application.identity import UpdateUser
 from bovis.application.treatment import UpdateMedication
-from bovis.domain.cattle import StaleVersionError
+from bovis.domain.cattle import CattleNumberConflictError, StaleVersionError
 
 PAGED_PATHS = (
     "/api/v1/users",
@@ -85,8 +85,9 @@ def test_transport_errors_preserve_request_ids_without_credential_input():
     problem = exception_to_problem(error, request_id="request-1", instance="/api/v1/auth/login")
     assert problem.status == 422
     assert problem.request_id == "request-1"
-    assert "do-not-expose" not in str(problem.as_dict())
-    assert exception_to_problem(ConflictError("conflict"), request_id="r").request_id == "r"
+    assert "do-not-expose" not in str(problem.model_dump(by_alias=True))
+    mapped = exception_to_problem(CattleNumberConflictError("conflict"), request_id="r")
+    assert mapped.request_id == "r"
 
 
 @pytest.mark.parametrize("model", [UpdateUserRequest, MedicationUpdateRequest])

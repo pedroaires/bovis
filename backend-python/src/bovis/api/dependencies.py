@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -66,7 +66,6 @@ from bovis.application.weighing import (
     UpdateWeighing,
 )
 from bovis.config import Settings
-from bovis.domain.errors import DomainError
 from bovis.domain.identity import AuthenticationError, AuthorizationError
 from bovis.domain.identity import User as UserEntity
 from bovis.infrastructure.adapters.audit import SQLAlchemyAuditStore
@@ -713,40 +712,6 @@ def get_paged_queries(
     return PagedQueries(SQLAlchemyPageReader(uow.session), SQLAlchemyCattleRepository(uow.session))
 
 
-def map_domain_error_to_http(exc: DomainError) -> HTTPException:
-    """Translate a domain error to an HTTPException."""
-    status_map = {
-        "AUTHENTICATION_FAILED": status.HTTP_401_UNAUTHORIZED,
-        "REFRESH_REUSE": status.HTTP_401_UNAUTHORIZED,
-        "NOT_PERMITTED": status.HTTP_403_FORBIDDEN,
-        "USER_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-        "EMAIL_IN_USE": status.HTTP_409_CONFLICT,
-        "RATE_LIMITED": status.HTTP_429_TOO_MANY_REQUESTS,
-        "BREED_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-        "CATTLE_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-        "CATTLE_NUMBER_CONFLICT": status.HTTP_409_CONFLICT,
-        "TRANSACTION_CONFLICT": status.HTTP_409_CONFLICT,
-        "TRANSACTION_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-        "REVERSAL_BLOCKED": status.HTTP_409_CONFLICT,
-        "DUPLICATE_CATTLE_NUMBER_CONFIRMATION_REQUIRED": status.HTTP_409_CONFLICT,
-        "BREED_IN_USE": status.HTTP_409_CONFLICT,
-        "STALE_VERSION": status.HTTP_409_CONFLICT,
-        "INVALID_LIFECYCLE_TRANSITION": status.HTTP_409_CONFLICT,
-        "LIFECYCLE_DATE_CONFLICT": status.HTTP_409_CONFLICT,
-        "MEDICATION_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-        "MEDICATION_NAME_CONFLICT": status.HTTP_409_CONFLICT,
-        "TREATMENT_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-        "WEIGHING_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-        "DUPLICATE_DAILY_WEIGHING": status.HTTP_409_CONFLICT,
-        "BATCH_VALIDATION_FAILED": status.HTTP_400_BAD_REQUEST,
-        # Domain business validation (for example future dates) returns 400;
-        # request-shape validation remains 422 through Pydantic parsing.
-        "VALIDATION_ERROR": status.HTTP_400_BAD_REQUEST,
-    }
-    http_status = status_map.get(exc.code, status.HTTP_400_BAD_REQUEST)
-    return HTTPException(status_code=http_status, detail=str(exc))
-
-
 __all__ = [
     "security_scheme",
     "get_settings",
@@ -799,5 +764,4 @@ __all__ = [
     "get_update_treatment_handler",
     "get_delete_treatment_handler",
     "get_treatment_history_handler",
-    "map_domain_error_to_http",
 ]

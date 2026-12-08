@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
-from bovis.api.main import _domain_error_handler, create_app
+from bovis.api.main import create_app
+from bovis.api.problem_details import problem_response
 from bovis.api.schemas.cattle import CattleRegisterRequest
 from bovis.domain.cattle_numbers import DuplicateNumberConfirmationRequiredError, confirm_duplicates
 
@@ -15,7 +16,7 @@ def test_confirmation_is_explicit_in_openapi_and_error_contract():
     schema = create_app().openapi()["components"]["schemas"]["CattleRegisterRequest"]
     assert schema["properties"]["confirm_duplicate_numbers"]["default"] is False
     details = [{"cattle_number": "A1", "cattle_ids": [1, 2], "item_indexes": [0]}]
-    response = _domain_error_handler(
+    response = problem_response(
         SimpleNamespace(
             url=SimpleNamespace(path="/api/v1/cattle"), state=SimpleNamespace(request_id="req")
         ),

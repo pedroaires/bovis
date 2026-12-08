@@ -6,7 +6,7 @@ from fastapi import Depends, Header, Query
 from pydantic import BaseModel, Field
 
 from bovis.api.dependencies import get_settings
-from bovis.api.schemas.transaction import DuplicateNumberDetail, HistoryBlocker
+from bovis.api.schemas.errors import ProblemResponse as ProblemResponse
 from bovis.config import Settings
 from bovis.domain.pagination import Pagination
 
@@ -16,17 +16,6 @@ class Page[T](BaseModel):
     total: int = Field(ge=0)
     page: int = Field(ge=1)
     size: int = Field(ge=1)
-
-
-class ProblemResponse(BaseModel):
-    type: str
-    title: str
-    status: int
-    code: str
-    detail: str
-    instance: str
-    request_id: str = Field(alias="requestId")
-    errors: list[DuplicateNumberDetail | HistoryBlocker | dict[str, Any]]
 
 
 PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {

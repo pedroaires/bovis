@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, status
 
 from bovis.application.context import CommandContext
 from bovis.application.identity import CreateUser, UpdateUser
 from bovis.application.queries import PagedQueries
-from bovis.domain.errors import DomainError
 
 from ..conventions import Page, PageParams
 from ..dependencies import (
@@ -26,11 +25,6 @@ from ..schemas.identity import (
 )
 
 router = APIRouter(prefix="/api/v1/users", tags=["users"])
-
-
-def _handle_domain_error(exc: DomainError) -> NoReturn:
-    """Preserve stable domain codes for the common handler."""
-    raise exc
 
 
 @router.get("", response_model=Page[UserResponse])
@@ -54,17 +48,14 @@ async def create_user(
     handler: Annotated[CreateUser, Depends(get_create_user_handler)],
 ) -> dict[str, object]:
     """Create a new user account (administrators only)."""
-    try:
-        user = await handler(
-            context,
-            email=request.email,
-            display_name=request.display_name,
-            password=request.password,
-            is_admin=request.is_admin,
-        )
-        return present(user)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    user = await handler(
+        context,
+        email=request.email,
+        display_name=request.display_name,
+        password=request.password,
+        is_admin=request.is_admin,
+    )
+    return present(user)
 
 
 @router.patch("/{user_id}", response_model=UserResponse)
@@ -75,18 +66,15 @@ async def update_user(
     handler: Annotated[UpdateUser, Depends(get_update_user_handler)],
 ) -> dict[str, object]:
     """Update a user account (administrators only)."""
-    try:
-        user = await handler(
-            context,
-            user_id=user_id,
-            version=request.version,
-            display_name=request.display_name,
-            is_admin=request.is_admin,
-            active=request.active,
-        )
-        return present(user)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    user = await handler(
+        context,
+        user_id=user_id,
+        version=request.version,
+        display_name=request.display_name,
+        is_admin=request.is_admin,
+        active=request.active,
+    )
+    return present(user)
 
 
 __all__ = ["router"]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, status
 
@@ -19,7 +19,6 @@ from bovis.application.cattle import (
 from bovis.application.context import CommandContext
 from bovis.application.queries import PagedQueries
 from bovis.domain.cattle import CattleOrigin, CattleStatus
-from bovis.domain.errors import DomainError
 
 from ..conventions import Page, PageParams
 from ..dependencies import (
@@ -53,11 +52,6 @@ cattle_router = APIRouter(
 )
 
 
-def _handle_domain_error(exc: DomainError) -> NoReturn:
-    """Preserve domain codes for the canonical application exception handler."""
-    raise exc
-
-
 @breeds_router.post(
     "",
     response_model=BreedResponse,
@@ -69,11 +63,8 @@ async def create_breed(
     handler: Annotated[CreateBreed, Depends(get_create_breed_handler)],
 ) -> dict[str, object]:
     """Create an explicit breed catalog entry."""
-    try:
-        breed = await handler(context, name=request.name, display_name=request.display_name)
-        return present(breed)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    breed = await handler(context, name=request.name, display_name=request.display_name)
+    return present(breed)
 
 
 @breeds_router.get("", response_model=Page[BreedResponse])
@@ -91,10 +82,7 @@ async def get_breed(
     handler: Annotated[GetBreed, Depends(get_get_breed_handler)],
 ) -> dict[str, object]:
     """Return one breed by permanent identifier."""
-    try:
-        return await handler(breed_id)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    return await handler(breed_id)
 
 
 @breeds_router.delete("/{breed_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -104,10 +92,7 @@ async def delete_breed(
     handler: Annotated[DeleteBreed, Depends(get_delete_breed_handler)],
 ) -> None:
     """Delete a breed that is not referenced by any cattle."""
-    try:
-        await handler(context, breed_id=breed_id)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    await handler(context, breed_id=breed_id)
 
 
 @cattle_router.post(
@@ -121,19 +106,16 @@ async def register_cattle(
     handler: Annotated[RegisterCattleDirectly, Depends(get_register_cattle_handler)],
 ) -> dict[str, object]:
     """Register cattle directly as on-farm with an initial status event."""
-    try:
-        cattle = await handler(
-            context,
-            cattle_number=request.cattle_number,
-            breed_id=request.breed_id,
-            registration_date=request.registration_date,
-            notes=request.notes,
-            birth_date=request.birth_date,
-            confirm_duplicate_numbers=request.confirm_duplicate_numbers,
-        )
-        return present(cattle)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    cattle = await handler(
+        context,
+        cattle_number=request.cattle_number,
+        breed_id=request.breed_id,
+        registration_date=request.registration_date,
+        notes=request.notes,
+        birth_date=request.birth_date,
+        confirm_duplicate_numbers=request.confirm_duplicate_numbers,
+    )
+    return present(cattle)
 
 
 @cattle_router.get("", response_model=Page[CattleResponse])
@@ -164,10 +146,7 @@ async def get_cattle(
     handler: Annotated[GetCattle, Depends(get_get_cattle_handler)],
 ) -> dict[str, object]:
     """Return one retained cattle record by permanent identifier."""
-    try:
-        return await handler(cattle_id)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    return await handler(cattle_id)
 
 
 @cattle_router.patch("/{cattle_id}/metadata", response_model=CattleResponse)
@@ -178,17 +157,14 @@ async def update_cattle_metadata(
     handler: Annotated[UpdateCattleMetadata, Depends(get_update_cattle_metadata_handler)],
 ) -> dict[str, object]:
     """Correct mutable cattle metadata using an optimistic version."""
-    try:
-        cattle = await handler(
-            context,
-            cattle_id=cattle_id,
-            version=request.version,
-            notes=request.notes,
-            birth_date=request.birth_date,
-        )
-        return present(cattle)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    cattle = await handler(
+        context,
+        cattle_id=cattle_id,
+        version=request.version,
+        notes=request.notes,
+        birth_date=request.birth_date,
+    )
+    return present(cattle)
 
 
 @cattle_router.post("/{cattle_id}/death", response_model=CattleResponse)
@@ -199,16 +175,13 @@ async def mark_cattle_dead(
     handler: Annotated[MarkCattleDead, Depends(get_mark_cattle_dead_handler)],
 ) -> dict[str, object]:
     """Mark on-farm cattle as dead on a non-future effective date."""
-    try:
-        cattle = await handler(
-            context,
-            cattle_id=cattle_id,
-            effective_date=request.effective_date,
-            reason=request.reason,
-        )
-        return present(cattle)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    cattle = await handler(
+        context,
+        cattle_id=cattle_id,
+        effective_date=request.effective_date,
+        reason=request.reason,
+    )
+    return present(cattle)
 
 
 @cattle_router.post("/{cattle_id}/archive", response_model=CattleResponse)
@@ -218,11 +191,8 @@ async def archive_cattle(
     handler: Annotated[ArchiveCattle, Depends(get_archive_cattle_handler)],
 ) -> dict[str, object]:
     """Archive retained cattle without changing its lifecycle status."""
-    try:
-        cattle = await handler(context, cattle_id=cattle_id)
-        return present(cattle)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    cattle = await handler(context, cattle_id=cattle_id)
+    return present(cattle)
 
 
 @cattle_router.get("/{cattle_id}/history", response_model=Page[CattleStatusEventResponse])

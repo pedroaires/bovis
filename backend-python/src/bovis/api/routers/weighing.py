@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
@@ -24,7 +24,6 @@ from bovis.application.weighing import (
     IdempotentWeighingBatch,
     UpdateWeighing,
 )
-from bovis.domain.errors import DomainError
 from bovis.domain.weighing import WeightMatrixResult
 
 from ..conventions import IdempotencyKey, Page, PageParams
@@ -68,11 +67,6 @@ router = APIRouter(
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def _handle_domain_error(exc: DomainError) -> NoReturn:
-    """Preserve stable domain codes for the common handler."""
-    raise exc
-
-
 @router.post(
     "",
     response_model=WeighingResponse,
@@ -84,17 +78,14 @@ async def create_weighing(
     handler: Annotated[CreateWeighing, Depends(get_create_weighing_handler)],
 ) -> dict[str, object]:
     """Record one independent weight measurement for one cattle."""
-    try:
-        weighing = await handler(
-            context,
-            cattle_id=request.cattle_id,
-            weight=Decimal(str(request.weight)),
-            recorded_date=request.recorded_date,
-            description=request.description,
-        )
-        return present(weighing)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    weighing = await handler(
+        context,
+        cattle_id=request.cattle_id,
+        weight=Decimal(str(request.weight)),
+        recorded_date=request.recorded_date,
+        description=request.description,
+    )
+    return present(weighing)
 
 
 @router.post(
@@ -109,23 +100,20 @@ async def create_weighing_batch(
     handler: Annotated[IdempotentWeighingBatch, Depends(get_create_weighing_batch_handler)],
 ) -> list[dict[str, object]]:
     """Record an atomic batch of measurements; any failure persists nothing."""
-    try:
-        batch = await handler(
-            context,
-            idempotency_key=idempotency_key,
-            items=[
-                {
-                    "cattle_id": item.cattle_id,
-                    "weight": Decimal(str(item.weight)),
-                    "recorded_date": item.recorded_date,
-                    "description": item.description,
-                }
-                for item in request.items
-            ],
-        )
-        return batch
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    batch = await handler(
+        context,
+        idempotency_key=idempotency_key,
+        items=[
+            {
+                "cattle_id": item.cattle_id,
+                "weight": Decimal(str(item.weight)),
+                "recorded_date": item.recorded_date,
+                "description": item.description,
+            }
+            for item in request.items
+        ],
+    )
+    return batch
 
 
 @router.post("/groups/date-change", response_model=list[WeighingResponse])
@@ -136,11 +124,8 @@ async def change_weighing_group_date(
     handler: Annotated[ChangeWeighingGroupDate, Depends(get_change_weighing_group_date_handler)],
 ) -> list[dict[str, object]]:
     """Move every weighing recorded on one date to a new date atomically."""
-    try:
-        moved = await handler(context, group_date=group_date, new_date=request.new_date)
-        return [present(weighing) for weighing in moved]
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    moved = await handler(context, group_date=group_date, new_date=request.new_date)
+    return [present(weighing) for weighing in moved]
 
 
 @router.delete("/groups", status_code=status.HTTP_204_NO_CONTENT)
@@ -151,11 +136,8 @@ async def delete_weighing_group(
     request: WeighingDeleteRequest | None = None,
 ) -> None:
     """Delete every weighing recorded on one date with audit evidence."""
-    try:
-        reason = request.reason if request is not None else None
-        await handler(context, group_date=group_date, reason=reason)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    reason = request.reason if request is not None else None
+    await handler(context, group_date=group_date, reason=reason)
 
 
 @router.get("/groups", response_model=Page[GroupedSummaryResponse])
@@ -183,11 +165,8 @@ async def get_weight_matrix(
     cattle_ids: Annotated[list[int] | None, Query()] = None,
 ) -> dict[str, object]:
     """Return the deterministic weight comparison matrix for selected dates."""
-    try:
-        matrix = await handler(dates=dates, cattle_ids=cattle_ids)
-        return _matrix_response(matrix)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    matrix = await handler(dates=dates, cattle_ids=cattle_ids)
+    return _matrix_response(matrix)
 
 
 @router.post("/matrix/export")
@@ -196,15 +175,12 @@ async def export_weight_comparison(
     handler: Annotated[ExportWeightComparison, Depends(get_export_weight_comparison_handler)],
 ) -> Response:
     """Export an XLSX weight comparison matching the matrix report."""
-    try:
-        content = await handler(dates=request.dates, cattle_ids=request.cattle_ids)
-        return Response(
-            content=content,
-            media_type=XLSX_MEDIA_TYPE,
-            headers={"Content-Disposition": 'attachment; filename="weight-comparison.xlsx"'},
-        )
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    content = await handler(dates=request.dates, cattle_ids=request.cattle_ids)
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": 'attachment; filename="weight-comparison.xlsx"'},
+    )
 
 
 @router.get("/cattle/{cattle_id}/latest", response_model=WeighingResponse | None)
@@ -213,10 +189,7 @@ async def get_latest_weight(
     handler: Annotated[GetLatestWeight, Depends(get_latest_weight_handler)],
 ) -> dict[str, object] | None:
     """Return the latest measurement for one cattle, if any."""
-    try:
-        return await handler(cattle_id)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    return await handler(cattle_id)
 
 
 @router.get("/cattle/{cattle_id}/history", response_model=Page[WeighingResponse])
@@ -235,10 +208,7 @@ async def get_cattle_performance(
     handler: Annotated[GetCattlePerformance, Depends(get_cattle_performance_handler)],
 ) -> dict[str, object]:
     """Return latest weight, previous weight, and GMD for one cattle."""
-    try:
-        return await handler(cattle_id)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    return await handler(cattle_id)
 
 
 @router.patch("/{weighing_id}", response_model=WeighingResponse)
@@ -249,18 +219,15 @@ async def update_weighing(
     handler: Annotated[UpdateWeighing, Depends(get_update_weighing_handler)],
 ) -> dict[str, object]:
     """Correct one weighing using an optimistic version."""
-    try:
-        weighing = await handler(
-            context,
-            weighing_id=weighing_id,
-            version=request.version,
-            weight=Decimal(str(request.weight)) if request.weight is not None else None,
-            description=request.description,
-            recorded_date=request.recorded_date,
-        )
-        return present(weighing)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    weighing = await handler(
+        context,
+        weighing_id=weighing_id,
+        version=request.version,
+        weight=Decimal(str(request.weight)) if request.weight is not None else None,
+        description=request.description,
+        recorded_date=request.recorded_date,
+    )
+    return present(weighing)
 
 
 @router.delete("/{weighing_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -271,12 +238,9 @@ async def delete_weighing(
     request: WeighingRecordDeleteRequest,
 ) -> None:
     """Physically delete one weighing and record its prior state."""
-    try:
-        await handler(
-            context, weighing_id=weighing_id, version=request.version, reason=request.reason
-        )
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    await handler(
+        context, weighing_id=weighing_id, version=request.version, reason=request.reason
+    )
 
 
 def _matrix_response(matrix: WeightMatrixResult) -> dict[str, object]:

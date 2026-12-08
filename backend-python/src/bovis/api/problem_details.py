@@ -1,124 +1,71 @@
-"""Canonical problem-detail exception mapping.
-
-This module defines domain-friendly exception types and maps them to the
-English problem-detail JSON contract used by all API errors.
-"""
+"""API-boundary error mapping and the single problem response serializer."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from typing import Any
 
 import structlog
-from fastapi import Request, status
+from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from bovis.domain.errors import DomainError
 
-@dataclass(frozen=True)
-class ProblemDetail:
-    """Standard error response body.
+from .schemas.errors import ProblemResponse
 
-    Matches the RFC 7807 profile used across all ``/api/v1`` endpoints.
-    """
-
-    type: str = "about:blank"
-    title: str = "Error"
-    status: int = status.HTTP_500_INTERNAL_SERVER_ERROR
-    code: str = "INTERNAL_ERROR"
-    detail: str = "An unexpected error occurred."
-    instance: str = ""
-    request_id: str = ""
-    errors: list[dict[str, Any]] = field(default_factory=list)
-
-    def as_dict(self) -> dict[str, Any]:
-        """Return the problem detail as a JSON-serializable dictionary."""
-        return {
-            "type": self.type,
-            "title": self.title,
-            "status": self.status,
-            "code": self.code,
-            "detail": self.detail,
-            "instance": self.instance,
-            "requestId": self.request_id,
-            "errors": self.errors,
-        }
-
-
-class DomainError(Exception):
-    """Base class for domain-level errors that map to problem details."""
-
-    status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR
-    error_code: str = "INTERNAL_ERROR"
-    title: str = "Internal error"
-
-    def __init__(self, detail: str, *, request_id: str = "") -> None:
-        super().__init__(detail)
-        self.detail = detail
-        self.request_id = request_id
-
-    def to_problem(self, instance: str = "") -> ProblemDetail:
-        """Convert the error to a problem detail."""
-        return ProblemDetail(
-            type="about:blank",
-            title=self.title,
-            status=self.status_code,
-            code=self.error_code,
-            detail=self.detail,
-            instance=instance,
-            request_id=self.request_id,
-        )
+DOMAIN_STATUS = {
+    "AUTHENTICATION_FAILED": 401,
+    "REFRESH_REUSE": 401,
+    "NOT_PERMITTED": 403,
+    "USER_NOT_FOUND": 404,
+    "EMAIL_IN_USE": 409,
+    "RATE_LIMITED": 429,
+    "BREED_NOT_FOUND": 404,
+    "CATTLE_NOT_FOUND": 404,
+    "CATTLE_NUMBER_CONFLICT": 409,
+    "TRANSACTION_CONFLICT": 409,
+    "TRANSACTION_NOT_FOUND": 404,
+    "REVERSAL_BLOCKED": 409,
+    "DUPLICATE_CATTLE_NUMBER_CONFIRMATION_REQUIRED": 409,
+    "BREED_IN_USE": 409,
+    "STALE_VERSION": 409,
+    "INVALID_LIFECYCLE_TRANSITION": 409,
+    "LIFECYCLE_DATE_CONFLICT": 409,
+    "MEDICATION_NOT_FOUND": 404,
+    "MEDICATION_NAME_CONFLICT": 409,
+    "TREATMENT_NOT_FOUND": 404,
+    "WEIGHING_NOT_FOUND": 404,
+    "DUPLICATE_DAILY_WEIGHING": 409,
+    "BATCH_VALIDATION_FAILED": 400,
+    # Business validation is 400; request-shape validation is 422.
+    "VALIDATION_ERROR": 400,
+}
 
 
-class ConflictError(DomainError):
-    """Raised when an operation conflicts with current state."""
-
-    status_code = status.HTTP_409_CONFLICT
-    error_code = "CONFLICT"
-    title = "Conflict"
-
-
-class NotFoundError(DomainError):
-    """Raised when a referenced resource does not exist."""
-
-    status_code = status.HTTP_404_NOT_FOUND
-    error_code = "NOT_FOUND"
-    title = "Not found"
-
-
-class ValidationError(DomainError):
-    """Raised when input fails business validation."""
-
-    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
-    error_code = "VALIDATION_ERROR"
-    title = "Validation error"
-
-
-class UnauthorizedError(DomainError):
-    """Raised when authentication is missing or invalid."""
-
-    status_code = status.HTTP_401_UNAUTHORIZED
-    error_code = "UNAUTHORIZED"
-    title = "Unauthorized"
-
-
-class ForbiddenError(DomainError):
-    """Raised when the actor lacks permission."""
-
-    status_code = status.HTTP_403_FORBIDDEN
-    error_code = "FORBIDDEN"
-    title = "Forbidden"
-
-
-class RateLimitError(DomainError):
-    """Raised when a rate limit is exceeded."""
-
-    status_code = status.HTTP_429_TOO_MANY_REQUESTS
-    error_code = "RATE_LIMITED"
-    title = "Rate limited"
+def make_problem(
+    *,
+    status: int,
+    code: str,
+    detail: str,
+    request_id: str = "",
+    instance: str = "",
+    title: str | None = None,
+    errors: list[dict[str, Any]] | None = None,
+) -> ProblemResponse:
+    """Build a trusted API problem without coercing structured domain details."""
+    return ProblemResponse.model_construct(
+        type="about:blank",
+        title=title if title is not None else HTTPStatus(status).phrase,
+        status=status,
+        code=code,
+        detail=detail,
+        instance=instance,
+        request_id=request_id,
+        errors=errors if errors is not None else [],
+    )
 
 
 def exception_to_problem(
@@ -126,20 +73,19 @@ def exception_to_problem(
     *,
     request_id: str = "",
     instance: str = "",
-) -> ProblemDetail:
-    """Map any exception to a problem detail.
-
-    Known domain errors keep their status and code. Unexpected exceptions are
-    mapped to a generic 500 without exposing internal details.
-    """
+) -> ProblemResponse:
+    """Map exceptions without leaking unexpected errors or validation inputs."""
     if isinstance(exc, DomainError):
-        problem = exc.to_problem(instance=instance)
-        if request_id:
-            return replace(problem, request_id=request_id)
-        return problem
-
+        return make_problem(
+            status=DOMAIN_STATUS.get(exc.code, 400),
+            code=exc.code,
+            detail=str(exc),
+            errors=getattr(exc, "errors", []),
+            request_id=request_id,
+            instance=instance,
+        )
     if isinstance(exc, RequestValidationError):
-        return ProblemDetail(
+        return make_problem(
             title="Unprocessable Content",
             status=422,
             code="REQUEST_VALIDATION_ERROR",
@@ -152,25 +98,31 @@ def exception_to_problem(
             ],
         )
     if isinstance(exc, HTTPException):
-        return ProblemDetail(
-            title=HTTPStatus(exc.status_code).phrase,
+        return make_problem(
             status=exc.status_code,
             code=f"HTTP_{exc.status_code}",
-            detail=str(exc.detail) if isinstance(exc.detail, str) else "Request failed.",
+            detail=exc.detail if isinstance(exc.detail, str) else "Request failed.",
             request_id=request_id,
             instance=instance,
         )
-    return ProblemDetail(
+    return make_problem(
+        status=500,
+        title="Error",
+        code="INTERNAL_ERROR",
+        detail="An unexpected error occurred.",
         request_id=request_id,
         instance=instance,
     )
 
 
-def problem_response(request: Request, exc: Exception) -> JSONResponse:
-    """Build a JSONResponse from an exception for FastAPI exception handlers."""
+def problem_response(request: Request, exc: Exception | ProblemResponse) -> JSONResponse:
+    """Serialize exceptions and explicit outcomes through the same response path."""
     request_id = getattr(request.state, "request_id", "")
-    instance = str(request.url.path) if request else ""
-    problem = exception_to_problem(exc, request_id=request_id, instance=instance)
+    instance = str(request.url.path)
+    if isinstance(exc, ProblemResponse):
+        problem = exc.model_copy(update={"request_id": request_id, "instance": instance})
+    else:
+        problem = exception_to_problem(exc, request_id=request_id, instance=instance)
     if problem.status == 500:
         structlog.get_logger().error(
             "unhandled_request_failure",
@@ -179,7 +131,7 @@ def problem_response(request: Request, exc: Exception) -> JSONResponse:
         )
     return JSONResponse(
         status_code=problem.status,
-        content=jsonable_encoder(problem.as_dict()),
+        content=jsonable_encoder(problem.model_dump(by_alias=True)),
         media_type="application/problem+json",
         headers={
             "X-Request-ID": request_id,
@@ -188,15 +140,4 @@ def problem_response(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
-__all__ = [
-    "ProblemDetail",
-    "DomainError",
-    "ConflictError",
-    "NotFoundError",
-    "ValidationError",
-    "UnauthorizedError",
-    "ForbiddenError",
-    "RateLimitError",
-    "exception_to_problem",
-    "problem_response",
-]
+__all__ = ["make_problem", "exception_to_problem", "problem_response"]

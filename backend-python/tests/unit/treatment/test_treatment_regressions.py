@@ -612,7 +612,7 @@ async def test_weighing_history_is_unchanged_by_all_treatment_commands(harness):
 
 @pytest.mark.parametrize("payload", [{}, {"items": []}])
 async def test_route_missing_or_empty_items_is_business_400_without_http(harness, payload):
-    from bovis.api.dependencies import map_domain_error_to_http
+    from bovis.api.problem_details import exception_to_problem
     from bovis.api.routers.treatment import create_treatment
     from bovis.api.schemas.treatment import TreatmentCreateRequest
 
@@ -639,7 +639,7 @@ async def test_route_missing_or_empty_items_is_business_400_without_http(harness
                 audit,
             ),
         )
-    assert map_domain_error_to_http(error.value).status_code == 400
+    assert exception_to_problem(error.value).status == 400
     assert len(treatments.committed) == 1
     assert not audit.staged
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, status
 
@@ -18,7 +18,6 @@ from bovis.application.treatment import (
     UpdateMedication,
     UpdateTreatment,
 )
-from bovis.domain.errors import DomainError
 
 from ..conventions import Page, PageParams
 from ..dependencies import (
@@ -56,11 +55,6 @@ treatments_router = APIRouter(
 )
 
 
-def _handle_domain_error(exc: DomainError) -> NoReturn:
-    """Preserve the stable error code for the application's problem-detail handler."""
-    raise exc
-
-
 @medications_router.post(
     "",
     response_model=MedicationResponse,
@@ -72,16 +66,13 @@ async def create_medication(
     handler: Annotated[CreateMedication, Depends(get_create_medication_handler, scope="function")],
 ) -> dict[str, object]:
     """Create an explicit medication catalog entry."""
-    try:
-        medication = await handler(
-            context,
-            name=request.name,
-            display_name=request.display_name,
-            notes=request.notes,
-        )
-        return present(medication)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    medication = await handler(
+        context,
+        name=request.name,
+        display_name=request.display_name,
+        notes=request.notes,
+    )
+    return present(medication)
 
 
 @medications_router.get("", response_model=Page[MedicationResponse])
@@ -99,10 +90,7 @@ async def get_medication(
     handler: Annotated[GetMedication, Depends(get_get_medication_handler, scope="function")],
 ) -> dict[str, object]:
     """Return one medication by permanent identifier."""
-    try:
-        return await handler(medication_id)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    return await handler(medication_id)
 
 
 @medications_router.patch("/{medication_id}", response_model=MedicationResponse)
@@ -113,18 +101,15 @@ async def update_medication(
     handler: Annotated[UpdateMedication, Depends(get_update_medication_handler, scope="function")],
 ) -> dict[str, object]:
     """Update mutable medication catalog metadata."""
-    try:
-        medication = await handler(
-            context,
-            medication_id=medication_id,
-            version=request.version,
-            display_name=request.display_name,
-            notes=request.notes,
-            active=request.active,
-        )
-        return present(medication)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    medication = await handler(
+        context,
+        medication_id=medication_id,
+        version=request.version,
+        display_name=request.display_name,
+        notes=request.notes,
+        active=request.active,
+    )
+    return present(medication)
 
 
 @treatments_router.post(
@@ -143,28 +128,25 @@ async def create_treatment(
     handler: Annotated[CreateTreatment, Depends(get_create_treatment_handler, scope="function")],
 ) -> dict[str, object]:
     """Record one structured treatment with medication items atomically."""
-    try:
-        treatment = await handler(
-            context,
-            cattle_id=request.cattle_id,
-            administration_date=request.administration_date,
-            description=request.description,
-            veterinarian=request.veterinarian,
-            withdrawal_date=request.withdrawal_date,
-            items=[
-                {
-                    "medication_id": item.medication_id,
-                    "dosage": Decimal(str(item.dosage)),
-                    "unit": item.unit,
-                    "route": item.route,
-                    "notes": item.notes,
-                }
-                for item in request.items
-            ],
-        )
-        return present(treatment)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    treatment = await handler(
+        context,
+        cattle_id=request.cattle_id,
+        administration_date=request.administration_date,
+        description=request.description,
+        veterinarian=request.veterinarian,
+        withdrawal_date=request.withdrawal_date,
+        items=[
+            {
+                "medication_id": item.medication_id,
+                "dosage": Decimal(str(item.dosage)),
+                "unit": item.unit,
+                "route": item.route,
+                "notes": item.notes,
+            }
+            for item in request.items
+        ],
+    )
+    return present(treatment)
 
 
 @treatments_router.patch(
@@ -183,33 +165,30 @@ async def update_treatment(
     handler: Annotated[UpdateTreatment, Depends(get_update_treatment_handler, scope="function")],
 ) -> dict[str, object]:
     """Correct one treatment using an optimistic version."""
-    try:
-        treatment = await handler(
-            context,
-            treatment_id=treatment_id,
-            version=request.version,
-            administration_date=request.administration_date,
-            description=request.description,
-            veterinarian=request.veterinarian,
-            withdrawal_date=request.withdrawal_date,
-            items=(
-                [
-                    {
-                        "medication_id": item.medication_id,
-                        "dosage": Decimal(str(item.dosage)),
-                        "unit": item.unit,
-                        "route": item.route,
-                        "notes": item.notes,
-                    }
-                    for item in request.items
-                ]
-                if request.items is not None
-                else None
-            ),
-        )
-        return present(treatment)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    treatment = await handler(
+        context,
+        treatment_id=treatment_id,
+        version=request.version,
+        administration_date=request.administration_date,
+        description=request.description,
+        veterinarian=request.veterinarian,
+        withdrawal_date=request.withdrawal_date,
+        items=(
+            [
+                {
+                    "medication_id": item.medication_id,
+                    "dosage": Decimal(str(item.dosage)),
+                    "unit": item.unit,
+                    "route": item.route,
+                    "notes": item.notes,
+                }
+                for item in request.items
+            ]
+            if request.items is not None
+            else None
+        ),
+    )
+    return present(treatment)
 
 
 @treatments_router.delete(
@@ -227,10 +206,7 @@ async def delete_treatment(
     handler: Annotated[DeleteTreatment, Depends(get_delete_treatment_handler, scope="function")],
 ) -> None:
     """Physically delete one treatment and its items with audit evidence."""
-    try:
-        await handler(context, treatment_id=treatment_id, reason=request.reason)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    await handler(context, treatment_id=treatment_id, reason=request.reason)
 
 
 @treatments_router.get(
@@ -245,10 +221,7 @@ async def get_treatment_history(
     ],
 ) -> dict[str, object]:
     """Return a configured bounded page ordered by administration date DESC, ID DESC."""
-    try:
-        return await handler(cattle_id, page=pagination.page, size=pagination.size)
-    except DomainError as exc:
-        _handle_domain_error(exc)
+    return await handler(cattle_id, page=pagination.page, size=pagination.size)
 
 
 __all__ = ["medications_router", "treatments_router"]

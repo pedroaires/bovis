@@ -4,20 +4,17 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from http import HTTPStatus
 from typing import Any
 
-from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
+from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.exceptions import HTTPException
 
 from bovis.config import Settings
-from bovis.domain.errors import DomainError as DomainErrorBase
+from bovis.domain.errors import DomainError
 from bovis.infrastructure.adapters.login_limiter import InMemoryLoginLimiter
 from bovis.infrastructure.database.session import create_async_engine_from_settings
 from bovis.infrastructure.database.startup import (
@@ -27,9 +24,8 @@ from bovis.infrastructure.database.startup import (
 from bovis.infrastructure.logging import configure_logging
 
 from .conventions import PROBLEM_RESPONSES
-from .dependencies import map_domain_error_to_http
 from .middleware import RequestIdMiddleware
-from .problem_details import DomainError, problem_response
+from .problem_details import problem_response
 from .routers.auth import router as auth_router
 from .routers.cattle import breeds_router as cattle_breeds_router
 from .routers.cattle import cattle_router
@@ -40,28 +36,6 @@ from .routers.treatment import medications_router as treatment_medications_route
 from .routers.treatment import treatments_router
 from .routers.users import router as users_router
 from .routers.weighing import router as weighing_router
-
-
-def _domain_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Map domain errors to problem-detail responses."""
-    domain_exc = exc if isinstance(exc, DomainErrorBase) else DomainErrorBase("unexpected error")
-    http_exc = map_domain_error_to_http(domain_exc)
-    return JSONResponse(
-        status_code=http_exc.status_code,
-        media_type="application/problem+json",
-        content=jsonable_encoder(
-            {
-                "type": "about:blank",
-                "title": HTTPStatus(http_exc.status_code).phrase,
-                "status": http_exc.status_code,
-                "code": getattr(domain_exc, "code", "DOMAIN_ERROR"),
-                "detail": http_exc.detail,
-                "instance": str(request.url.path),
-                "requestId": getattr(request.state, "request_id", ""),
-                "errors": getattr(domain_exc, "errors", []),
-            }
-        ),
-    )
 
 
 def _create_lifespan(
@@ -136,7 +110,6 @@ def create_app(
     )
 
     app.add_exception_handler(DomainError, problem_response)
-    app.add_exception_handler(DomainErrorBase, _domain_error_handler)
     app.add_exception_handler(RequestValidationError, problem_response)
     app.add_exception_handler(HTTPException, problem_response)
     app.add_exception_handler(Exception, problem_response)

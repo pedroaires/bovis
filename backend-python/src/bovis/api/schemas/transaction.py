@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
 from bovis.domain.transaction import (
     PricingModel,
@@ -119,25 +119,3 @@ class TransactionPage(CamelModel):
     total: int
     page: int
     size: int
-
-
-class DuplicateNumberDetail(BaseModel):
-    cattle_number: str
-    cattle_ids: list[int]
-    item_indexes: list[int]
-
-
-class HistoryBlocker(BaseModel):
-    category: str
-    id: int
-
-
-class TransactionProblem(BaseModel):
-    type: str
-    title: str
-    status: int
-    code: str
-    detail: str
-    instance: str
-    request_id: str = Field(alias="requestId")
-    errors: list[DuplicateNumberDetail | HistoryBlocker | dict[str, Any]]
