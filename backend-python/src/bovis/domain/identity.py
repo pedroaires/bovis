@@ -25,6 +25,12 @@ class AuthenticationError(IdentityError):
     code: str = "AUTHENTICATION_FAILED"
 
 
+class FirstAdminAlreadyExistsError(AuthenticationError):
+    """Raised when first-admin bootstrap is attempted after user setup."""
+
+    code = "FIRST_ADMIN_ALREADY_EXISTS"
+
+
 class AuthorizationError(IdentityError):
     """Raised when the actor lacks permission for an operation."""
 
@@ -182,6 +188,7 @@ class RefreshSession:
 
 __all__ = [
     "AuthenticationError",
+    "FirstAdminAlreadyExistsError",
     "AuthorizationError",
     "EmailInUseError",
     "UserNotFoundError",

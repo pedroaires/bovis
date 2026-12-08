@@ -29,6 +29,7 @@ from bovis.domain.identity import (
     AuthenticationError,
     AuthorizationError,
     EmailInUseError,
+    FirstAdminAlreadyExistsError,
     RateLimitedError,
     RefreshReuseError,
     RefreshSession,
@@ -376,7 +377,7 @@ class BootstrapFirstAdmin:
         """Create the first administrator account."""
         existing = await self._users.list()
         if existing:
-            raise AuthenticationError("first administrator already exists")
+            raise FirstAdminAlreadyExistsError("first administrator already exists")
         _validate_password(password)
         normalized = normalize_email(email)
         now = self._clock.now()

@@ -18,6 +18,7 @@ import uvicorn
 from bovis.api.main import create_app
 from bovis.application.identity import BootstrapFirstAdmin
 from bovis.config import Settings, load_settings
+from bovis.domain.identity import FirstAdminAlreadyExistsError
 from bovis.infrastructure.adapters.clock import SystemClock
 from bovis.infrastructure.adapters.security import PwdlibPasswordHasher
 from bovis.infrastructure.database import reset_database
@@ -68,6 +69,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("BOVIS_BOOTSTRAP_PASSWORD"),
         help="administrator password (or set BOVIS_BOOTSTRAP_PASSWORD)",
     )
+    bootstrap_parser.add_argument(
+        "--if-missing",
+        action="store_true",
+        help="succeed without changes when any user account already exists",
+    )
 
     return parser
 
@@ -98,10 +104,12 @@ async def _bootstrap_admin(
     email: str,
     display_name: str,
     password: str,
+    if_missing: bool = False,
 ) -> None:
     """Create the first administrator account.
 
-    The operation is refused when any user already exists.
+    The operation is refused when any user already exists, unless ``if_missing``
+    requests a repeat-safe no-op for local Compose startup.
     """
     if not password:
         print(
@@ -112,21 +120,29 @@ async def _bootstrap_admin(
 
     engine = create_async_engine_from_settings(settings)
     session_factory = create_session_factory(engine)
-    async with session_factory() as session:
-        users = SQLAlchemyUserRepository(session)
-        handler = BootstrapFirstAdmin(
-            users,
-            PwdlibPasswordHasher(),
-            DeterministicIdentifier(start=1),
-            SystemClock(),
-        )
-        try:
-            user = await handler(email=email, display_name=display_name, password=password)
-            await session.commit()
-            print(f"Created first administrator: {user.email} (id={user.id})")
-        finally:
-            await session.close()
-    await engine.dispose()
+    try:
+        async with session_factory() as session:
+            users = SQLAlchemyUserRepository(session)
+            handler = BootstrapFirstAdmin(
+                users,
+                PwdlibPasswordHasher(),
+                DeterministicIdentifier(start=1),
+                SystemClock(),
+            )
+            try:
+                user = await handler(email=email, display_name=display_name, password=password)
+            except FirstAdminAlreadyExistsError:
+                if not if_missing:
+                    raise
+                await session.rollback()
+                print("An administrator already exists; skipping bootstrap.")
+            else:
+                await session.commit()
+                print(f"Created first administrator: {user.email} (id={user.id})")
+            finally:
+                await session.close()
+    finally:
+        await engine.dispose()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -151,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
                 email=args.email,
                 display_name=args.display_name,
                 password=args.password,
+                if_missing=args.if_missing,
             ),
         )
         return 0

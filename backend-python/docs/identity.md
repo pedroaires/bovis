@@ -31,6 +31,13 @@ uv run python -m bovis bootstrap-admin \
 The password must be at least 8 characters. Bootstrap fails with an English
 error when a user already exists.
 
+The local full-stack Docker Compose configuration runs this command through a
+one-shot bootstrap service after the API is healthy. Set
+`BOVIS_BOOTSTRAP_PASSWORD` in the ignored root `.env` file before starting
+Compose. Its `--if-missing` mode exits successfully without changing existing
+accounts, so restarting the stack is safe; it never resets or replaces a
+password.
+
 ## Credentials
 
 ### Login

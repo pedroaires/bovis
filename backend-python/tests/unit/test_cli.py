@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from bovis.__main__ import main
 from bovis.config import Environment, Settings
+from bovis.domain.identity import FirstAdminAlreadyExistsError
 from bovis.infrastructure.database.models import Base
 
 
@@ -130,6 +131,7 @@ class TestBootstrapAdminCommand:
     def mock_session(self) -> MagicMock:
         session = MagicMock()
         session.commit = AsyncMock()
+        session.rollback = AsyncMock()
         session.close = AsyncMock()
         return session
 
@@ -193,6 +195,54 @@ class TestBootstrapAdminCommand:
             password="password123",
         )
         mock_session.commit.assert_awaited_once()
+        mock_session.close.assert_awaited_once()
+        mock_engine.dispose.assert_awaited_once()
+
+    def test_bootstrap_admin_if_missing_skips_existing_account(
+        self,
+        mock_engine: MagicMock,
+        mock_session_factory: MagicMock,
+        mock_session: MagicMock,
+    ) -> None:
+        settings = Settings()
+
+        with (
+            patch("bovis.__main__.load_settings", return_value=settings),
+            patch(
+                "bovis.__main__.create_async_engine_from_settings",
+                return_value=mock_engine,
+            ),
+            patch(
+                "bovis.__main__.create_session_factory",
+                return_value=mock_session_factory,
+            ),
+            patch("bovis.__main__.SQLAlchemyUserRepository"),
+            patch("bovis.__main__.BootstrapFirstAdmin") as handler_mock,
+        ):
+            handler_mock.return_value = AsyncMock(
+                side_effect=FirstAdminAlreadyExistsError("first administrator already exists"),
+            )
+            result = main(
+                [
+                    "bootstrap-admin",
+                    "--email",
+                    "admin@example.com",
+                    "--display-name",
+                    "Admin",
+                    "--password",
+                    "password123",
+                    "--if-missing",
+                ],
+            )
+
+        assert result == 0
+        handler_mock.return_value.assert_awaited_once_with(
+            email="admin@example.com",
+            display_name="Admin",
+            password="password123",
+        )
+        mock_session.rollback.assert_awaited_once()
+        mock_session.commit.assert_not_awaited()
         mock_session.close.assert_awaited_once()
         mock_engine.dispose.assert_awaited_once()
 

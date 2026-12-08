@@ -48,20 +48,22 @@ The local full-stack Compose file runs PostgreSQL, the Python API, and the Vue
 development server:
 
 ```bash
-docker compose -f docker-compose.full.yml up --build
+cp .env.example .env
+```
+
+Set `BOVIS_BOOTSTRAP_PASSWORD` in `.env` to a strong local development password,
+then start the stack:
+
+```bash
+docker compose -f docker-compose.full.yml up --build -d
 ```
 
 The frontend is available at `http://localhost:3000`; the Python API listens at
-`http://localhost:8000`. Set `BOVIS_BOOTSTRAP_PASSWORD` securely in your shell,
-then create the first administrator after the stack is healthy:
-
-```bash
-docker compose -f docker-compose.full.yml exec \
-  -e BOVIS_BOOTSTRAP_PASSWORD \
-  backend python -m bovis bootstrap-admin \
-  --email admin@example.com \
-  --display-name "Farm Administrator"
-```
+`http://localhost:8000`. Compose creates the first administrator from the
+bootstrap values in `.env` after the API is healthy. On later starts, it leaves
+existing accounts unchanged. Check startup with
+`docker compose -f docker-compose.full.yml ps` and follow logs with
+`docker compose -f docker-compose.full.yml logs -f`.
 
 This Compose configuration is for local development only; do not expose it as
 a production deployment. Its PostgreSQL credentials and default signing key

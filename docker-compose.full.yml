@@ -46,6 +46,36 @@ services:
       postgres:
         condition: service_healthy
 
+  bootstrap-admin:
+    build:
+      context: ./backend-python
+      dockerfile: Dockerfile
+    restart: "no"
+    environment:
+      BOVIS_ENVIRONMENT: development
+      BOVIS_DATABASE_URL: postgresql+asyncpg://bovisuser:bovis1111@postgres:5432/bovisdb
+      BOVIS_SECRET_KEY: ${BOVIS_SECRET_KEY:-local-development-secret-change-before-deployment}
+      BOVIS_BOOTSTRAP_PASSWORD: ${BOVIS_BOOTSTRAP_PASSWORD:?Set BOVIS_BOOTSTRAP_PASSWORD in the root .env file}
+    command:
+      [
+        "uv",
+        "run",
+        "--frozen",
+        "--no-dev",
+        "python",
+        "-m",
+        "bovis",
+        "bootstrap-admin",
+        "--email",
+        "${BOVIS_BOOTSTRAP_EMAIL:-admin@example.com}",
+        "--display-name",
+        "${BOVIS_BOOTSTRAP_DISPLAY_NAME:-Farm Administrator}",
+        "--if-missing",
+      ]
+    depends_on:
+      backend:
+        condition: service_healthy
+
   frontend:
     image: node:18-alpine
     container_name: bovis-frontend
@@ -61,8 +91,8 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      backend:
-        condition: service_healthy
+      bootstrap-admin:
+        condition: service_completed_successfully
 
 volumes:
   bovis_postgres_data:
