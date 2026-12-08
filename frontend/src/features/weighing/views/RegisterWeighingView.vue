@@ -28,7 +28,7 @@
                   <v-chip
                   :color="getColor(item.estadoBoi)"
                   size="small">
-                    {{ item.estadoBoi }}
+                    {{ getLabel(item.estadoBoi) }}
                   </v-chip>
                 </template>
                 <template #[`item.dataUltimaPesagem`]="{ item }">
@@ -98,18 +98,6 @@
                     />
                   </template>
 
-                  <template #[`item.medicacoes`]="{ item }">
-                    <v-combobox
-                      v-model="item.medicacoes"
-                      chips
-                      multiple
-                      deletable-chips
-                      density="compact"
-                      variant="outlined"
-                      hide-details
-                      placeholder="Digite e pressione Enter"
-                    />
-                  </template>
                 </v-data-table>
               </div>
             </v-card-text>
@@ -155,7 +143,7 @@ const headers = [
   { title: 'Último Peso', key: 'peso' },
 ];
 
-const { getColor } = useCattleStatus();
+const { getColor, getLabel } = useCattleStatus();
 
 const { 
   fetchActiveCattle, 
@@ -186,7 +174,6 @@ const itemHeaders = [
   { title: 'Raça', key: 'raca', sortable: false },
   { title: 'Peso (kg)', key: 'peso', sortable: false, width: '150px' },
   { title: 'Descrição', key: 'descricao', sortable: false, width: '200px' },
-  { title: 'Medicações Aplicadas', key: 'medicacoes', sortable: false },
 ]
 
 watch(fetchCattleError, (newError) => {

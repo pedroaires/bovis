@@ -1,8 +1,9 @@
 import { ref } from 'vue';
-import api from '@/services/api'
+import api, { getApiErrorMessage } from '@/services/api'
 export function useEditWeighing(){
     const pesagemForm = ref({
         id: null,
+        version: null,
         numeroBoi: '',
         dataPesagem: null,
         peso:null,
@@ -15,6 +16,7 @@ export function useEditWeighing(){
     function populateForm(pesagemData){
         if(pesagemData && pesagemData.id){
             pesagemForm.value.id = pesagemData.id;
+            pesagemForm.value.version = pesagemData.version;
             pesagemForm.value.numeroBoi = pesagemData.numeroBoi;
             pesagemForm.value.dataPesagem = pesagemData.dataPesagem;
             pesagemForm.value.peso = pesagemData.peso;
@@ -28,23 +30,26 @@ export function useEditWeighing(){
         success.value = false;
     }
 
-    async function updateWeighing(boiId){
+    async function updateWeighing(){
         loading.value = true;
         error.value = null;
         success.value = false;
 
         try {
             const payload = {
-                boiId,
-                data: pesagemForm.value.dataPesagem,
-                peso: pesagemForm.value.peso,
+                version: pesagemForm.value.version,
+                recordedDate: pesagemForm.value.dataPesagem,
+                weight: pesagemForm.value.peso,
             }
             await api.updateIndividualWeighing(pesagemForm.value.id, payload); 
             success.value = true;
             return true;
         } catch (err) {
             console.error('Erro ao salvar pesagem individual:', err);
-            error.value = err.response?.data?.message || 'Erro ao atualizar a pesagem. Tente novamente.';
+            error.value = getApiErrorMessage(
+                err,
+                'Erro ao atualizar a pesagem. Tente novamente.',
+            );
             return false;
         } finally {
             loading.value = false;

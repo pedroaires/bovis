@@ -149,6 +149,23 @@ async def get_grouped_summaries(
     return await handler(page=pagination.page, size=pagination.size)
 
 
+@router.get(
+    "/groups/{group_date}/weighings",
+    response_model=Page[WeighingResponse],
+)
+async def get_weighings_for_group_date(
+    group_date: date,
+    pagination: PageParams,
+    queries: Annotated[PagedQueries, Depends(get_paged_queries)],
+) -> dict[str, Any]:
+    """Page individual weighings recorded on one date."""
+    return await queries.list(
+        "weighings",
+        pagination,
+        recorded_date=group_date,
+    )
+
+
 @router.get("/herd-summary", response_model=HerdSummaryResponse)
 async def get_herd_summary(
     handler: Annotated[GetHerdSummary, Depends(get_herd_summary_handler)],

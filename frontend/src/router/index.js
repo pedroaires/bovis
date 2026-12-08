@@ -7,11 +7,20 @@ import SellCattleView from '@/features/transaction/views/RegisterSaleView.vue';
 import RegisterWeighingView from '@/features/weighing/views/RegisterWeighingView.vue';
 import CattlePerformanceSummary from '@/features/cattle/views/CattlePerformanceView.vue';
 import WeighingGroupView from '@/features/weighing/views/WeighingGroupView.vue';
+import LoginView from '@/features/auth/views/LoginView.vue';
+import { hasSession } from '@/features/auth/session';
 
 const routes = [
   {
+    path: '/login',
+    name: 'Login',
+    component: LoginView,
+    meta: { guestOnly: true },
+  },
+  {
     path: '/',
     component: DefaultLayout,
+    meta: { requiresAuth: true },
     children: [
       {
         path: '',
@@ -55,6 +64,17 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+});
+
+router.beforeEach((to) => {
+  const authenticated = hasSession();
+  if (to.matched.some((record) => record.meta.requiresAuth) && !authenticated) {
+    return { name: 'Login' };
+  }
+  if (to.meta.guestOnly && authenticated) {
+    return { name: 'Home' };
+  }
+  return true;
 });
 
 export default router;

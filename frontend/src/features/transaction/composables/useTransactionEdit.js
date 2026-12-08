@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import api from '@/services/api.js';
+import api, { getApiErrorMessage } from '@/services/api.js';
 
 export function useTransactionEdit() {
   const saving = ref(false);
@@ -12,12 +12,15 @@ export function useTransactionEdit() {
     saveSuccess.value = false;
 
     try {
-      await api.updateTransaction(id, payload);
+      const response = await api.updateTransaction(id, payload);
       saveSuccess.value = true;
-      return { success: true };
+      return { success: true, transaction: response.data };
     } catch (error) {
       console.error('Erro ao salvar transação:', error);
-      saveError.value = error.response?.data?.message || 'Erro ao salvar a transação. Tente novamente.';
+      saveError.value = getApiErrorMessage(
+        error,
+        'Erro ao salvar a transação. Tente novamente.',
+      );
       return { success: false, error: saveError.value };
     } finally {
       saving.value = false;

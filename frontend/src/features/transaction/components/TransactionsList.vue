@@ -6,7 +6,7 @@
       class="mb-4"
       title="Erro ao carregar"
     >
-      Não foi possível buscar os dados de transações. Por favor, tente novamente mais tarde.
+      {{ fetchTransactionsError }}
     </v-alert>
     <h1>Lista De Transações</h1>
     <v-data-table
@@ -94,15 +94,11 @@ function openEditDialog() {
   showEditDialog.value = true;
 }
 
-async function handleTransactionSaved({ payload }) {
-  // Atualiza a lista
+async function handleTransactionSaved({ transaction }) {
   await fetchTransactions();
-
-  // Atualiza a transação selecionada
-  selectedTransaction.value = {
-    ...selectedTransaction.value,
-    ...payload,
-  };
+  selectedTransaction.value = transactions.value.find(
+    (item) => item.id === transaction.id,
+  ) ?? selectedTransaction.value;
 }
 
 onMounted(async () => {

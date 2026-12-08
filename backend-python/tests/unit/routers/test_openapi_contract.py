@@ -32,6 +32,7 @@ REQUIRED_PATHS = {
         "/api/v1/weighings/batch": {"post"},
         "/api/v1/weighings/{weighing_id}": {"patch", "delete"},
         "/api/v1/weighings/groups": {"get", "delete"},
+        "/api/v1/weighings/groups/{group_date}/weighings": {"get"},
         "/api/v1/weighings/groups/date-change": {"post"},
         "/api/v1/weighings/matrix": {"get"},
         "/api/v1/weighings/matrix/export": {"post"},

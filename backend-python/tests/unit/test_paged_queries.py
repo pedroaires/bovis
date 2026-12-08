@@ -1,3 +1,4 @@
+from datetime import date
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -38,6 +39,23 @@ def test_cattle_page_and_count_use_identical_filters():
             statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
         )
         assert "cattle.status = 'SOLD'" in sql
+
+
+def test_weighing_group_page_filters_one_recorded_date():
+    group_date = date(2026, 1, 10)
+    query, count = SQLAlchemyPageReader(Mock()).queries(
+        "weighings",
+        offset=0,
+        limit=20,
+        filters={"recorded_date": group_date},
+    )
+    for statement in (query, count):
+        sql = str(
+            statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+        )
+        assert "weighings.recorded_date = '2026-01-10'" in sql
+    query_sql = str(query.compile(dialect=postgresql.dialect()))
+    assert "ORDER BY weighings.recorded_date DESC, weighings.id DESC" in query_sql
 
 
 async def test_application_delegates_bounds_and_returns_full_metadata():

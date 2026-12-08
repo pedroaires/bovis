@@ -48,9 +48,9 @@
               :enable-search="true"
               :selectable="false"
               >
-                <template #[`item.estadoBoi`]="{ item }">
+              <template #[`item.estadoBoi`]="{ item }">
                 <v-chip :color="getColor(item.estadoBoi)" size="small">
-                  {{ item.estadoBoi }}
+                  {{ getLabel(item.estadoBoi) }}
                 </v-chip>
               </template>
               <template #[`item.dataUltimaPesagem`]="{ item }">
@@ -70,7 +70,7 @@ import { useActiveCattle } from '../composables/useActiveCattle'
 import { useCattleStatus } from '@/shared/composables/useCattleStatus';
 import { formatDate } from '@/shared/utils/formatters/dateFormatter';
 import ClientDataTable from '@/shared/components/ClientDataTable.vue';
-const { getColor } = useCattleStatus();
+const { getColor, getLabel } = useCattleStatus();
 const { cattle, loading, error, fetchActiveCattle } = useActiveCattle();
 const headers = [
   { title: 'ID', key: 'id' },

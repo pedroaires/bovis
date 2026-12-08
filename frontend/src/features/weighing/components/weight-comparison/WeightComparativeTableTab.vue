@@ -154,6 +154,7 @@ const comparativeTableData = computed(() => {
 
     let data = props.matrixData.rows.map(row => ({
         boiId: row.boiId,
+        cattleId: row.cattleId,
         boiNumero: row.boiNumero,
         raca: row.raca,
         pesoInicial: row.pesos[0]?.peso || null,
@@ -191,10 +192,9 @@ const comparativeTableData = computed(() => {
 async function exportTableToExcel(){
     try {
         // Exportar apenas os dados da tabela comparativa
-        const response = await api.exportComparativeTableToExcel({
-            datasSelecionadas: props.selectedDates,
-            sortBy: tableSortBy.value,
-            racas: tableFilterRacas.value,
+        const response = await api.exportWeightComparison({
+            dates: props.selectedDates,
+            cattleIds: comparativeTableData.value.map((item) => item.cattleId),
         });
 
         const filename = `tabela_comparativa_${new Date().toISOString().split('T')[0]}.xlsx`;

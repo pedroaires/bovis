@@ -409,6 +409,25 @@ measurements for its date, and `total` counts dates rather than measurements.
 }
 ```
 
+<!-- operation: GET /api/v1/weighings/groups/{group_date}/weighings -->
+Page the individual measurements belonging to one recorded date. Each item
+contains the current version for supported edit/delete operations.
+
+<!-- validate: Page[WeighingResponse] -->
+```json
+{
+  "items": [
+    {
+      "id": 900, "cattleId": 100, "weight": 320.5, "recordedDate": "2026-01-10",
+      "description": null, "actorId": 1,
+      "createdAt": "2026-01-10T11:00:00Z", "updatedAt": "2026-01-10T11:00:00Z",
+      "version": 1
+    }
+  ],
+  "total": 1, "page": 1, "size": 20
+}
+```
+
 <!-- operation: POST /api/v1/weighings/groups/date-change -->
 Move every measurement recorded on `group_date` to a new non-future date.
 

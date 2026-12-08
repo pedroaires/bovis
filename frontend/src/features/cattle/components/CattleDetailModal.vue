@@ -20,7 +20,9 @@
                 <v-row class="mb-4">
                     <v-col cols="3">
                         <div class="text-caption text-grey">Estado</div>
-                        <v-chip :color="getStatusColor(cattle.estadoBoi)" size="small">{{ cattle.estadoBoi }}</v-chip>
+                        <v-chip :color="getStatusColor(cattle.estadoBoi)" size="small">
+                            {{ getStatusLabel(cattle.estadoBoi) }}
+                        </v-chip>
                     </v-col>
                     <v-col cols="3">
                         <div class="text-caption text-grey">Peso Atual</div>
@@ -114,7 +116,8 @@ const props = defineProps({
 const cattleId = computed(() => props.cattle?.id);
 
 const {
-    getColor: getStatusColor
+    getColor: getStatusColor,
+    getLabel: getStatusLabel,
 } = useCattleStatus();
 
 const {

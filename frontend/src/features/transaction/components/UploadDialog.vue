@@ -25,7 +25,8 @@
 
         <v-alert type="info" class="mt-4" variant="tonal">
           <strong>Formatos aceitos:</strong> Excel (.xlsx, .xls) e CSV (.csv)<br>
-          <strong>Colunas esperadas:</strong> data, fornecedor, numero, raca, valor_boi, peso_transacao, etc.
+          <strong>Colunas esperadas:</strong> numero, raca, peso, valorUnitario<br>
+          O valor é por cabeça; peso é apenas comercial e não cria uma pesagem do rebanho.
         </v-alert>
 
         <v-card class="mt-4" variant="outlined">

@@ -1,4 +1,4 @@
-import api from "@/services/api";
+import api, { getApiErrorMessage } from "@/services/api";
 import { ref } from 'vue';
 export function useGroupEditWeighing(){
     const loading = ref(false)
@@ -16,7 +16,10 @@ export function useGroupEditWeighing(){
             return true;
         } catch (err) {
             console.error('Erro ao salvar nova data do grupo:', err);
-            error.value = err.response?.data?.message || 'Erro ao atualizar a data do grupo. Tente novamente.';
+            error.value = getApiErrorMessage(
+                err,
+                'Erro ao atualizar a data do grupo. Tente novamente.',
+            );
             return false;
         } finally {
             loading.value = false;

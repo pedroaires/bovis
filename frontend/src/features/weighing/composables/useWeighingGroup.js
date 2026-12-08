@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import api from "@/services/api";
+import api, { fetchAllPages, getApiErrorMessage } from "@/services/api";
 
 export function useWeighingGroup(){
     const groupedWeighings = ref([]);
@@ -10,12 +10,22 @@ export function useWeighingGroup(){
     async function fetchGroupedWeighings(){
         try {
             loading.value = true;
-            const response = await api.fetchGroupedWeighings();
-            groupedWeighings.value = response.data;
-            totalElements.value = response.data.totalElements;
+            const response = await fetchAllPages(
+                (params) => api.fetchGroupedWeighings(params),
+            );
+            groupedWeighings.value = response.items.map((group) => ({
+                ...group,
+                data: group.date,
+                totalBois: group.count,
+                pesoMedio: group.averageWeight,
+            }));
+            totalElements.value = response.total;
         } catch (e) {
             console.error('Erro ao buscar pesagens agrupadas:', e)
-            error.value = `Erro ao buscar pesagens agrupadas: ${e}`
+            error.value = getApiErrorMessage(
+                e,
+                'Erro ao buscar pesagens agrupadas.',
+            )
         } finally {
             loading.value = false;
         }
@@ -23,13 +33,12 @@ export function useWeighingGroup(){
     async function deleteGrouppedWeighing(selectedDate){
         try {
             loading.value = true;
-            await api.deleteGroupedWeighing(selectedDate); 
-            
-            fetchGroupedWeighings();
+            await api.deleteGroupedWeighing(selectedDate);
+            await fetchGroupedWeighings();
             
         } catch (e) {
             console.error('Erro ao deletar grupo de pesagens:', e);
-            error.value = e.response?.data?.message || 'Erro ao deletar grupo de pesagens.'
+            error.value = getApiErrorMessage(e, 'Erro ao deletar grupo de pesagens.')
         } finally {
             loading.value = false;
         }

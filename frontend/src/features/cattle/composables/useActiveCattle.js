@@ -1,5 +1,6 @@
 import { ref } from 'vue'
-import api from '@/services/api.js'
+import api, { fetchAllPages, getApiErrorMessage } from '@/services/api.js'
+import { presentCattle } from '../utils/cattlePresenter'
 
 export function useActiveCattle() {
   const cattle = ref([])
@@ -10,11 +11,23 @@ export function useActiveCattle() {
     loading.value = true
     error.value = null
     try {
-      const resp = await api.getActiveCattleWithWeight()
-      cattle.value = resp.data ?? []
+      const [cattleResult, performanceResult, breedResult] = await Promise.all([
+        fetchAllPages((params) => api.getCattle(params), { status: 'ON_FARM', archived: false }),
+        fetchAllPages((params) => api.fetchCattlePerformance(params)),
+        fetchAllPages((params) => api.fetchRacas(params)),
+      ])
+      const performanceById = new Map(
+        performanceResult.items.map((item) => [item.cattleId, item]),
+      )
+      const breedById = new Map(breedResult.items.map((breed) => [breed.id, breed]))
+      cattle.value = cattleResult.items.map((item) => presentCattle(
+        item,
+        breedById.get(item.breedId),
+        performanceById.get(item.cattleId),
+      ))
     } catch (e) {
       console.error('Falha ao buscar gado:', e)
-      error.value = e
+      error.value = getApiErrorMessage(e, 'Não foi possível carregar o gado.')
     } finally {
       loading.value = false
     }

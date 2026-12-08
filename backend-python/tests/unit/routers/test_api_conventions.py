@@ -23,6 +23,7 @@ PAGED_PATHS = (
     "/api/v1/cattle",
     "/api/v1/cattle/{cattle_id}/history",
     "/api/v1/weighings/groups",
+    "/api/v1/weighings/groups/{group_date}/weighings",
     "/api/v1/weighings/herd-summary",
     "/api/v1/weighings/cattle/{cattle_id}/history",
     "/api/v1/treatments/cattle/{cattle_id}/history",

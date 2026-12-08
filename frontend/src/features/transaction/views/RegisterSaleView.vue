@@ -38,7 +38,7 @@
                   <v-chip
                   :color="getColor(item.estadoBoi)"
                   size="small">
-                    {{ item.estadoBoi }}
+                    {{ getLabel(item.estadoBoi) }}
                   </v-chip>
                 </template>
                 <template #[`item.dataUltimaPesagem`]="{ item }">
@@ -72,7 +72,10 @@
 
               <div class="mt-6">
                 <div class="text-subtitle-2 mb-2">
-                  Bois selecionados (edite valor/peso):
+                  Bois selecionados (valor por cabeça; peso comercial opcional):
+                </div>
+                <div class="text-caption text-medium-emphasis mb-2">
+                  Peso comercial não cria nem altera o histórico de pesagens do rebanho.
                 </div>
 
                 <v-data-table
@@ -144,7 +147,7 @@ import { formatDate } from '@/shared/utils/formatters/dateFormatter'
 import { useActiveCattle } from '@/features/cattle/composables/useActiveCattle';
 import { useRegisterSale } from '../composables/useRegisterSale'
 
-const { getColor } = useCattleStatus();
+const { getColor, getLabel } = useCattleStatus();
 
 
 const snackbar = ref({ show: false, text: '' })
@@ -184,8 +187,8 @@ const itemHeaders = [
   { title: 'ID', key: 'boiId' },
   { title: 'Número', key: 'numero' },
   { title: 'Raça', key: 'raca' },
-  { title: 'Valor (R$)', key: 'valor' },
-  { title: 'Peso na Transação (kg)', key: 'peso' },
+  { title: 'Valor por cabeça (R$)', key: 'valor' },
+  { title: 'Peso comercial (kg)', key: 'peso' },
 ]
 
 
@@ -215,5 +218,8 @@ async function handleConfirmVenda() {
   })
 }
 
-const canSubmit = computed(() => saleItems.value.length > 0)
+const canSubmit = computed(() => (
+  saleItems.value.length > 0
+  && saleItems.value.every((item) => Number(item.valor) > 0)
+))
 </script>

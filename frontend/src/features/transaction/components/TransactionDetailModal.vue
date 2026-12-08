@@ -58,6 +58,23 @@
                   R$ {{ formatCurrency(transactionDetailed.valor) }}
                 </div>
               </v-col>
+              <v-col cols="12" sm="6" md="4">
+                <div class="text-caption text-grey">Estado</div>
+                <v-chip
+                  size="small"
+                  :color="transactionDetailed.state === 'POSTED' ? 'success' : 'warning'"
+                >
+                  {{ transactionDetailed.state }}
+                </v-chip>
+              </v-col>
+              <v-col cols="12" sm="6" md="4">
+                <div class="text-caption text-grey">Subtotal</div>
+                <div class="font-weight-medium">R$ {{ formatCurrency(transactionDetailed.subtotal) }}</div>
+              </v-col>
+              <v-col cols="12" sm="6" md="4">
+                <div class="text-caption text-grey">Ajuste</div>
+                <div class="font-weight-medium">R$ {{ formatCurrency(transactionDetailed.adjustment) }}</div>
+              </v-col>
               <v-col cols="12" v-if="transactionDetailed.descricao">
                 <div class="text-caption text-grey">Descrição</div>
                 <div class="font-weight-medium">{{ transactionDetailed.descricao }}</div>
@@ -89,31 +106,26 @@
                 <tr>
                   <th>Número</th>
                   <th>Raça</th>
-                  <th class="text-right">Peso (kg)</th>
-                  <th class="text-right">Valor (R$)</th>
-                  <th v-if="transactionDetailed.operacao === 'COMPRA'">Estado</th>
+                  <th class="text-right">Peso comercial (kg)</th>
+                  <th class="text-right">Preço unitário</th>
+                  <th class="text-right">Valor do item</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(boi, idx) in transactionDetailed.itens" :key="idx">
                   <td>{{ boi.numero || '-' }}</td>
                   <td>{{ boi.raca || '-' }}</td>
-                  <td class="text-right">{{ boi.peso != null ? boi.peso.toFixed(1) : '-' }}</td>
+                  <td class="text-right">{{ boi.peso != null ? boi.peso.toFixed(1) : '—' }}</td>
+                  <td class="text-right">R$ {{ formatCurrency(boi.unitPrice) }}</td>
                   <td class="text-right">R$ {{ formatCurrency(boi.valor) }}</td>
-                  <td v-if="transactionDetailed.operacao === 'COMPRA'">
-                    <v-chip size="x-small" :color="getColor(boi.estadoBoi)">
-                      {{ boi.estadoBoi || '-' }}
-                    </v-chip>
-                  </td>
                 </tr>
               </tbody>
               <tfoot>
                 <tr>
-                  <td colspan="3" class="text-right font-weight-bold">Total dos Itens:</td>
+                  <td colspan="4" class="text-right font-weight-bold">Subtotal dos Itens:</td>
                   <td class="text-right font-weight-bold text-primary">
                     R$ {{ calculateItemsTotal() }}
                   </td>
-                  <td v-if="transactionDetailed.operacao === 'COMPRA'"></td>
                 </tr>
               </tfoot>
             </v-table>
@@ -127,7 +139,10 @@
       </v-card-text>
 
       <v-card-actions>
-        <v-btn 
+        <v-btn
+          v-if="transactionDetailed.state === 'POSTED'
+            && !transactionDetailed.reversalOfId
+            && !transactionDetailed.reversalId"
           color="primary" 
           variant="tonal"
           prepend-icon="mdi-pencil"
@@ -141,16 +156,33 @@
         </v-btn>
       </v-card-actions>
     </v-card>
+    <v-card v-else>
+      <v-card-title class="d-flex align-center justify-space-between bg-primary">
+        Detalhes da Transação
+        <v-btn
+          icon="mdi-close"
+          variant="text"
+          @click="emit('update:modelValue', false)"
+        />
+      </v-card-title>
+      <v-card-text>
+        <div v-if="loading" class="text-center py-8">
+          <v-progress-circular indeterminate color="primary" size="48" />
+          <div class="mt-3 text-body-2">Carregando transação...</div>
+        </div>
+        <v-alert v-else-if="error" type="error" variant="tonal">
+          {{ error }}
+        </v-alert>
+      </v-card-text>
+    </v-card>
   </v-dialog>
 </template>
 
 <script setup>
 import { formatDate } from "@/shared/utils/formatters/dateFormatter"
 import { formatCurrency } from '@/shared/utils/formatters/currencyFormatter';
-import { useCattleStatus } from '@/shared/composables/useCattleStatus';
 import { useTransactionDetails } from '../composables/useTransactionDetails';
-const { getColor } = useCattleStatus();
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 
 const props = defineProps({
   modelValue: {
@@ -168,15 +200,19 @@ const transactionIdRef = computed(() => props.transaction?.id)
 const {
   loading,
   error,
-  transactionDetailed
+  transactionDetailed,
+  fetchTransactionDetails,
 } = useTransactionDetails(transactionIdRef);
 
   const emit = defineEmits(['update:modelValue', 'edit']);
 
+watch(() => props.transaction?.version, (version) => {
+  if (version && props.transaction?.id) {
+    fetchTransactionDetails(props.transaction.id);
+  }
+});
 
 function calculateItemsTotal() {
-  if (!transactionDetailed.value?.itens) return formatCurrency(0);
-  const total = transactionDetailed.value.itens.reduce((acc, item) => acc + (item.valor || 0), 0);
-  return formatCurrency(total);
+  return formatCurrency(transactionDetailed.value?.subtotal);
 }
 </script>

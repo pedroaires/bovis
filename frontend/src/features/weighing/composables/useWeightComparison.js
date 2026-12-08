@@ -2,7 +2,7 @@ import { calculateDaysBetween } from "@/shared/utils/calculators/dateCalculator"
 
 export function useWeightComparison(){
     const getTotalBois = (groupedWeighings, selectedItems) => {
-        groupedWeighings
+        return groupedWeighings
             .filter(g => selectedItems.includes(g.data))
             .reduce((sum, g) => sum + (g.totalBois || 0), 0);
     };

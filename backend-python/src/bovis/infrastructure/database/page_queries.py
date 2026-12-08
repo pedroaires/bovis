@@ -46,7 +46,12 @@ class SQLAlchemyPageReader:
                 models.CattleStatusEvent.id,
             )
         elif resource == "weighings":
-            query = query.where(models.Weighing.cattle_id == cattle_id).order_by(None)
+            if cattle_id is not None:
+                query = query.where(models.Weighing.cattle_id == cattle_id)
+            recorded_date = (filters or {}).get("recorded_date")
+            if recorded_date is not None:
+                query = query.where(models.Weighing.recorded_date == recorded_date)
+            query = query.order_by(None)
             query = query.order_by(models.Weighing.recorded_date.desc(), models.Weighing.id.desc())
         count = select(func.count()).select_from(query.order_by(None).subquery())
         return query.offset(offset).limit(limit), count

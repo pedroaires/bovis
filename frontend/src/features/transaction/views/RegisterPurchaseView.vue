@@ -53,8 +53,9 @@
                       @update:data="onPreviewEdited"
                     />
                     <div class="text-caption mt-2">
-                      Campos por item: <b>numero</b>, <b>raca</b>, <b>peso</b>, <b>valorUnitario</b>.
-                      <em>estadoBoi</em> será enviado como <b>NA_FAZENDA</b>.
+                      Campos por item: <b>numero</b>, <b>raca</b>, <b>peso</b>,
+                      <b>valorUnitario</b>. O valor é por cabeça; peso e valor
+                      comercial não criam uma pesagem do rebanho.
                     </div>
                   </div>
                   <div v-else class="text-body-2">Nenhum dado para exibir.</div>
@@ -133,6 +134,34 @@
       </v-stepper-window>
     </v-stepper>
 
+    <v-dialog v-model="showDuplicateDialog" max-width="650">
+      <v-card>
+        <v-card-title>Números de animais já existentes</v-card-title>
+        <v-card-text>
+          Revise os conflitos antes de confirmar a compra:
+          <ul class="mt-3">
+            <li v-for="duplicate in duplicateWarnings" :key="duplicate.cattle_number">
+              Número <strong>{{ duplicate.cattle_number }}</strong>:
+              IDs existentes {{ duplicate.cattle_ids.join(', ') || '—' }};
+              linhas do arquivo
+              {{ duplicate.item_indexes.map(index => index + 2).join(', ') || '—' }}.
+            </li>
+          </ul>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="showDuplicateDialog = false">Revisar depois</v-btn>
+          <v-btn
+            color="warning"
+            :loading="uploading"
+            @click="confirmDuplicatePurchase"
+          >
+            Confirmar números duplicados
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-snackbar v-model="snackbar.show" :timeout="4000" :color="snackbar.color">
       {{ snackbar.text }}
     </v-snackbar>
@@ -152,6 +181,7 @@ const {
   totalRows,
   parseError,
   submitError,
+  duplicateWarnings,
   uploading,
 
   previewReady,
@@ -168,6 +198,7 @@ const {
 // Stepper e UI
 const step = ref(1)
 const showUpload = ref(false)
+const showDuplicateDialog = ref(false)
 const snackbar = ref({ show: false, text: '', color: 'success' })
 
 // Formulário (TransacaoForm)
@@ -212,18 +243,44 @@ const confirmUpload = async () => {
 
   try {
     const result = await submitCompra(form.value)
+    if (result.requiresDuplicateConfirmation) {
+      showDuplicateDialog.value = true
+      return
+    }
+    completePurchase(result)
+  } catch {
+    showPurchaseError()
+  }
+}
+
+async function confirmDuplicatePurchase() {
+  showDuplicateDialog.value = false
+  try {
+    const result = await submitCompra(form.value, true)
+    if (result.requiresDuplicateConfirmation) {
+      showDuplicateDialog.value = true
+      return
+    }
+    completePurchase(result)
+  } catch {
+    showPurchaseError()
+  }
+}
+
+function completePurchase(result) {
     snackbar.value = { 
       show: true, 
       text: result.message, 
       color: 'success' 
     }
     resetAll()
-  } catch (e) {
-    snackbar.value = { 
-      show: true, 
-      text: submitError.value || 'Falha ao criar compra. Verifique os dados.', 
-      color: 'error' 
-    }
+}
+
+function showPurchaseError() {
+  snackbar.value = {
+    show: true,
+    text: submitError.value || 'Falha ao criar compra. Verifique os dados.',
+    color: 'error',
   }
 }
 

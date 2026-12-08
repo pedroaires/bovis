@@ -122,7 +122,7 @@ watch(() => props.modelValue, (newVal) => {
 async function savePesagem() {
     const { valid } = await editFormRef.value.validate()
     if (!valid) return;
-    const updated = await updateWeighing(props.pesagemData.boiId);
+    const updated = await updateWeighing();
     if (updated){
         emit('pesagem-updated');
         setTimeout(closeDialog, 1000); 

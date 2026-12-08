@@ -79,6 +79,12 @@ For example, one date containing weights of 300 kg and 400 kg produces:
 {"items":[{"date":"2026-01-20","count":2,"averageWeight":350.0}],"total":1,"page":1,"size":20}
 ```
 
+`GET /api/v1/weighings/groups/{group_date}/weighings?page=1&size=20` returns
+the individual measurements for one recorded date as a bounded page, ordered by
+recorded date and ID descending. Each item includes the weighing version needed
+for correction and deletion. Cattle and breed display metadata remain available
+from the cattle and breed catalogs.
+
 A group date change moves every
 weighing recorded on one date to a new non-future date only when every member
 remains lifecycle-valid and unique for the new date; otherwise the service

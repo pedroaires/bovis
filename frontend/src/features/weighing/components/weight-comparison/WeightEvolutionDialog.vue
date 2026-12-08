@@ -100,7 +100,7 @@
 </template>
 
 <script setup>
-import api from '@/services/api';
+import api, { fetchAllPages } from '@/services/api';
 import WeightMatrixTab from '@/features/weighing/components/weight-comparison/WeightMatrixTab.vue';
 import WeightEvolutionChartTab from '@/features/weighing/components/weight-comparison/WeightEvolutionChartTab.vue';
 import WeightComparativeTableTab from '@/features/weighing/components/weight-comparison/WeightComparativeTableTab.vue';
@@ -136,17 +136,45 @@ async function generateMatrix(){
     matrixData.value = null;
     
     try {
-        const response = await api.generateWeightMatrix({
-            datasSelecionadas: props.selectedDates
+        const [response, cattleResult, breedResult] = await Promise.all([
+            api.generateWeightMatrix({ dates: props.selectedDates }),
+            fetchAllPages((params) => api.getCattle(params)),
+            fetchAllPages((params) => api.fetchRacas(params)),
+        ]);
+        const cattleById = new Map(
+            cattleResult.items.map((cattle) => [cattle.cattleId, cattle]),
+        );
+        const breedById = new Map(
+            breedResult.items.map((breed) => [breed.id, breed]),
+        );
+        const rows = response.data.rows.map((row) => {
+            const cattle = cattleById.get(row.cattleId);
+            const breed = cattle ? breedById.get(cattle.breedId) : null;
+            return {
+                ...row,
+                boiId: row.cattleId,
+                boiNumero: row.cattleNumber,
+                raca: breed?.displayName ?? breed?.name ?? '—',
+                pesos: row.weights.map((peso, index) => (
+                    peso === null
+                        ? null
+                        : {
+                            peso,
+                            gmd: index > 0 ? row.intervalGmds[index - 1] : null,
+                        }
+                )),
+                gmdMedio: row.averageGmd,
+                ganhoTotal: row.totalGain,
+            };
         });
 
-        matrixData.value = response.data;
-        
-        if (matrixData.value.rows) {
-            availableBreeds.value = [...new Set(
-                matrixData.value.rows.map(row => row.raca)
-            )].sort();
-        }
+        matrixData.value = {
+            ...response.data,
+            totalBois: rows.length,
+            totalDias: response.data.dates.length,
+            rows,
+        };
+        availableBreeds.value = [...new Set(rows.map((row) => row.raca))].sort();
     } catch (error) {
         console.error('Erro ao gerar matriz:', error);
         emit('error', 'Erro ao gerar matriz. Por favor, tente novamente.');

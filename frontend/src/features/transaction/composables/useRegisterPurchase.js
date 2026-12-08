@@ -1,7 +1,11 @@
 import { computed, ref } from "vue"
 import * as XLSX from 'xlsx';
-import { parseDecimal, parseInteger } from "@/shared/utils/parsers/numberParser";
-import api from "@/services/api";
+import { parseDecimal } from "@/shared/utils/parsers/numberParser";
+import api, {
+    createIdempotencyKey,
+    fetchAllPages,
+    getApiErrorMessage,
+} from "@/services/api";
 
 async function parseFileXlsx(file) {
     if (!(file instanceof File)) throw new Error('Arquivo inválido.')
@@ -21,7 +25,7 @@ function normalizeKeys(row) {
     return out
 }
 
-function validateItemData(item, utils) {
+function validateItemData(item) {
     const errors = []
     
     if (!item.numero || item.numero === '') {
@@ -30,10 +34,10 @@ function validateItemData(item, utils) {
     if (!item.raca || item.raca === '') {
         errors.push('raca obrigatória')
     }
-    if (!item.peso || utils.parseDecimal(item.peso) <= 0) {
+    if (!item.peso || parseDecimal(item.peso) <= 0) {
         errors.push('peso inválido')
     }
-    if (!item.valorUnitario || utils.parseDecimal(item.valorUnitario) <= 0) {
+    if (!item.valorUnitario || parseDecimal(item.valorUnitario) <= 0) {
         errors.push('valorUnitario inválido')
     }
     
@@ -51,6 +55,9 @@ export function usePurchaseUpload() {
     // Estado do submit
     const uploading = ref(false)
     const submitError = ref(null)
+    const duplicateWarnings = ref([])
+    let pendingKey = null
+    let pendingFingerprint = null
 
     const expectedItemColumns = ['numero', 'raca', 'peso', 'valorUnitario']
 
@@ -62,7 +69,6 @@ export function usePurchaseUpload() {
 
     const canSubmit = computed(() => 
         !parseError.value && 
-        !submitError.value && 
         fullData.value.length > 0 && 
         !uploading.value
     )
@@ -84,7 +90,7 @@ export function usePurchaseUpload() {
             
             const validationErrors = []
             all.forEach((item, idx) => {
-                const itemErrors = validateItemData(item, { parseDecimal, parseInteger })
+                const itemErrors = validateItemData(item)
                 if (itemErrors.length) {
                     validationErrors.push(`Linha ${idx + 2}: ${itemErrors.join(', ')}`)
                 }
@@ -127,46 +133,67 @@ export function usePurchaseUpload() {
         URL.revokeObjectURL(url)
     }
 
-    const submitCompra = async (formData) => {
+    const submitCompra = async (formData, confirmDuplicateNumbers = false) => {
         if (!canSubmit.value) {
             throw new Error('Dados inválidos para submissão')
         }
 
         submitError.value = null
+        if (!confirmDuplicateNumbers) duplicateWarnings.value = []
         uploading.value = true
 
         try {
-            const compraBoiDTOS = fullData.value.map(it => ({
-                boiRequestDTO: {
-                    numero: parseInteger(it.numero),
-                    raca: (it.raca ?? '').trim(),
-                    estadoBoi: 'NA_FAZENDA',
-                },
-                valor: parseDecimal(it.valorUnitario),
-                pesagemDTO: {
-                    peso: parseDecimal(it.peso)
+            const breedResult = await fetchAllPages((params) => api.fetchRacas(params))
+            const breedsByName = new Map()
+            breedResult.items.forEach((breed) => {
+                breedsByName.set(breed.name.trim().toLocaleLowerCase(), breed.id)
+                breedsByName.set(breed.displayName.trim().toLocaleLowerCase(), breed.id)
+            })
+            const items = fullData.value.map((item) => {
+                const breedName = String(item.raca ?? '').trim()
+                const breedId = breedsByName.get(breedName.toLocaleLowerCase())
+                if (!breedId) {
+                    throw new Error(`Raça "${breedName}" não encontrada no catálogo.`);
                 }
-            }))
-
-            const total = formData.valorTotal !== '' && formData.valorTotal !== null
-                ? parseDecimal(formData.valorTotal)
-                : compraBoiDTOS.reduce((acc, x) => acc + (x.valor ?? 0), 0)
-
+                return {
+                    cattleNumber: String(item.numero).trim(),
+                    breedId,
+                    commercialWeight: parseDecimal(item.peso),
+                    unitPrice: parseDecimal(item.valorUnitario),
+                }
+            })
             const payload = {
-                valor: total,
-                data: String(formData.data).slice(0, 10),
-                descricao: formData.descricao ?? '',
-                modeloTransacao: formData.modeloTransacao,
-                contraParte: formData.contraParte ?? '',
-                compraBoiDTOS,
+                transactionDate: String(formData.data).slice(0, 10),
+                pricingModel: 'BY_HEAD',
+                counterparty: String(formData.contraParte ?? '').trim(),
+                description: formData.descricao || null,
+                adjustment: 0,
+                confirm_duplicate_numbers: confirmDuplicateNumbers,
+                items,
+            }
+            const fingerprint = JSON.stringify({
+                ...payload,
+                confirm_duplicate_numbers: false,
+            })
+            if (!pendingKey || pendingFingerprint !== fingerprint) {
+                pendingKey = createIdempotencyKey()
+                pendingFingerprint = fingerprint
             }
 
-            await api.createCompra(payload)
+            await api.createCompra(payload, pendingKey)
+            pendingKey = null
+            pendingFingerprint = null
+            duplicateWarnings.value = []
             return { success: true, message: 'Compra criada com sucesso.' }
             
         } catch (e) {
-            console.error('createCompra error:', e?.response?.data || e)
-            submitError.value = e?.response?.data?.message || 'Falha ao criar compra. Verifique os dados.'
+            if (e?.response?.data?.code === 'DUPLICATE_CATTLE_NUMBER_CONFIRMATION_REQUIRED') {
+                duplicateWarnings.value = e.response.data.errors ?? []
+                return { requiresDuplicateConfirmation: true }
+            }
+            submitError.value = e?.response
+                ? getApiErrorMessage(e, 'Falha ao criar compra. Verifique os dados.')
+                : e.message || 'Falha ao criar compra. Verifique os dados.'
             throw e
         } finally {
             uploading.value = false
@@ -179,7 +206,10 @@ export function usePurchaseUpload() {
         totalRows.value = 0
         parseError.value = null
         submitError.value = null
+        duplicateWarnings.value = []
         uploading.value = false
+        pendingKey = null
+        pendingFingerprint = null
     }
 
     return {
@@ -190,6 +220,7 @@ export function usePurchaseUpload() {
         totalRows,
         parseError,
         submitError,
+        duplicateWarnings,
         uploading,
 
         // Computeds

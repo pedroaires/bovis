@@ -83,7 +83,7 @@
                 <v-data-table
                     v-model="selectedItems"
                     :headers="headers"
-                    :items="groupedWeighings"
+                    :items="visibleGroupedWeighings"
                     :loading="loading"
                     show-select
                     item-value="data"
@@ -120,25 +120,11 @@
                             >
                                  na comparação
                              </v-chip>
-                            <v-chip
-                                v-if="item.possuiPesagemVinculada"
-                                size="x-small"
-                                color="info"
-                                variant="tonal"
-                                class="ml-2"
-                                title="Este grupo contém pesagens geradas por transações"
-                            >
-                                contém transação
-                            </v-chip>
                         </div>
                     </template>
 
                     <template #[`item.pesoMedio`]="{ item }">
                         {{ formatPeso(item.pesoMedio) }}
-                    </template>
-
-                    <template #[`item.pesoTotal`]="{ item }">
-                        {{ formatPeso(item.pesoTotal) }}
                     </template>
 
                     <template #[`item.actions`]="{ item }">
@@ -155,8 +141,7 @@
                             variant="text"
                             color="warning"
                             size="small"
-                            :title="item.possuiPesagemVinculada ? 'Grupos com pesagens de transações não podem ser editados' : 'Editar Data do Grupo'"
-                            :disabled="item.possuiPesagemVinculada"
+                            title="Editar data do grupo"
                             @click="openEditGroupDialog(item)"
                         />
                         <v-btn
@@ -164,8 +149,7 @@
                             variant="text"
                             color="error"
                             size="small"
-                            :title="item.possuiPesagemVinculada ? 'Grupos com pesagens de transações não podem ser excluídos' : 'Deletar Grupo'"
-                            :disabled="item.possuiPesagemVinculada"
+                            title="Deletar grupo"
                             @click="deleteGroup(item)"
                         />
                     </template>
@@ -208,7 +192,7 @@
             <v-card>
                 <v-card-title class="text-h5">Confirmar Deleção</v-card-title>
                 <v-card-text>
-                    Tem certeza que deseja deletar TODAS as {{ selectedGroup ? selectedGroup.totalBois : 0 }} pesagens da data 
+                    Tem certeza que deseja deletar TODAS as {{ selectedGroup ? selectedGroup.totalBois : 0 }} pesagens da data
                     <strong>{{ selectedGroup ? formatDate(selectedGroup.data) : '' }}</strong>?
                     Esta ação é irreversível.
                 </v-card-text>
@@ -226,7 +210,7 @@
     </div>
 </template>
 <script setup>
-import { ref, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import WeighingDetailDialog from '@/features/weighing/components/weight-management/WeighingDetailDialog.vue';
 import WeighingGroupEditDialog from '@/features/weighing/components/weight-management/WeighingGroupEditDialog.vue';
 import WeightEvolutionDialog from '@/features/weighing/components/weight-comparison/WeightEvolutionDialog.vue';
@@ -249,7 +233,6 @@ const headers = ref([
     { title: 'Data da Pesagem', key: 'data', sortable: true },
     { title: 'Total de Bois', key: 'totalBois', sortable: true },
     { title: 'Peso Médio (kg)', key: 'pesoMedio', sortable: true },
-    { title: 'Peso Total (kg)', key: 'pesoTotal', sortable: true },
     { title: 'Ações', key: 'actions', sortable: false, align: 'center' },
 ])
 
@@ -261,6 +244,20 @@ const filters = ref({
     dataPesagemInicio: null,
     dataPesagemFim: null,
     pesoMedioMin: null,
+});
+const appliedFilters = ref({ ...filters.value });
+const visibleGroupedWeighings = computed(() => {
+    let rows = groupedWeighings.value;
+    if (appliedFilters.value.dataPesagemInicio) {
+        rows = rows.filter((group) => group.data >= appliedFilters.value.dataPesagemInicio);
+    }
+    if (appliedFilters.value.dataPesagemFim) {
+        rows = rows.filter((group) => group.data <= appliedFilters.value.dataPesagemFim);
+    }
+    if (appliedFilters.value.pesoMedioMin != null) {
+        rows = rows.filter((group) => group.pesoMedio >= appliedFilters.value.pesoMedioMin);
+    }
+    return rows;
 });
 
 // Modais e Painéis
@@ -278,7 +275,7 @@ watch(fetchWeighingsError, (newError) => {
 })
 
 function applyFilters() {
-    fetchGroupedWeighings();
+    appliedFilters.value = { ...filters.value };
 }
 
 function isInComparison(date) {

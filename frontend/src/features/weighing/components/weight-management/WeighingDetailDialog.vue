@@ -37,62 +37,19 @@
                                     <th>Número do Boi</th>
                                     <th>Raça</th>
                                     <th class="text-right">Peso (kg)</th>
-                                    <th>Medicações</th>
+                                    <th>Descrição</th>
                                     <th class="text-center">Ações</th>
                                 </tr>
                             </thead>
 <tbody>
                                 <tr v-for="pesagem in weighings" :key="pesagem.id">
                                     <td>
-                                        <div class="d-flex align-center ga-2">
-                                             {{ pesagem.numeroBoi || '-' }}
-                                            <v-chip
-                                                v-if="pesagem.vinculadaTransacao"
-                                                size="x-small"
-                                                color="info"
-                                                variant="tonal"
-                                                title="Pesagem gerada por uma transação"
-                                            >
-                                                Transação
-                                            </v-chip>
-                                            <v-tooltip 
-                                                v-if="pesagem.descricao" 
-                                                location="top"
-                                            >
-                                                <template v-slot:activator="{ props }">
-                                                    <v-icon 
-                                                        v-bind="props"
-                                                        size="small" 
-                                                        color="info"
-                                                        class="cursor-pointer"
-                                                    >
-                                                        mdi-information-outline
-                                                    </v-icon>
-                                                </template>
-                                                <div style="max-width: 300px;">
-                                                    <strong>Observação:</strong><br>
-                                                    {{ pesagem.descricao }}
-                                                </div>
-                                            </v-tooltip>
-                                        </div>
+                                        {{ pesagem.numeroBoi || '-' }}
                                     </td>
                                     <td>{{ pesagem.racaBoi || '-' }}</td>
                                     <td class="text-right">{{ formatPeso(pesagem.peso) }}</td>
                                     <td>
-                                        <span v-if="!pesagem.medicacoes || pesagem.medicacoes.length === 0" class="text-grey">
-                                            Nenhuma
-                                        </span>
-                                        <div v-else class="d-flex flex-wrap ga-1">
-                                            <v-chip 
-                                                v-for="(med, index) in pesagem.medicacoes" 
-                                                :key="index"
-                                                size="x-small"
-                                                color="primary"
-                                                variant="tonal"
-                                            >
-                                                {{ med }}
-                                            </v-chip>
-                                        </div>
+                                        {{ pesagem.descricao || '—' }}
                                     </td>
                                     <td class="text-center">
                                         <v-btn
@@ -100,8 +57,7 @@
                                             variant="text"
                                             color="warning"
                                             size="small"
-                                            :title="pesagem.vinculadaTransacao ? 'Pesagens de transações devem ser corrigidas pela transação' : 'Editar Pesagem Individual'"
-                                            :disabled="pesagem.vinculadaTransacao"
+                                            title="Editar pesagem individual"
                                             @click="openEditDialog(pesagem)"
                                         />
                                         <v-btn
@@ -109,8 +65,7 @@
                                             variant="text"
                                             color="error"
                                             size="small"
-                                            :title="pesagem.vinculadaTransacao ? 'Pesagens de transações não podem ser excluídas individualmente' : 'Deletar Pesagem Individual'"
-                                            :disabled="pesagem.vinculadaTransacao"
+                                            title="Deletar pesagem individual"
                                             @click="confirmDeleteIndividual(pesagem)"
                                         />
                                     </td>
@@ -200,7 +155,7 @@ const selectedWeighing = ref(null)
 const { modelValue, dataPesagem } = toRefs(props)
 
 watch(dataPesagem, () => {
-    if (modelValue) {
+    if (modelValue.value) {
         fetchIndividualWeighings(dataPesagem.value);
     }
 })
@@ -231,7 +186,7 @@ function confirmDeleteIndividual(pesagem) {
 
 async function handleDeleteIndividual() {
     if (!selectedWeighing.value) return;
-    const success = await deleteIndividual(selectedWeighing.value.id);
+    const success = await deleteIndividual(selectedWeighing.value);
     if(success){
         await fetchIndividualWeighings(props.dataPesagem);
         emit('pesagem-deleted');

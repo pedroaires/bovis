@@ -1,4 +1,4 @@
-import api from "@/services/api";
+import api, { fetchAllPages, getApiErrorMessage } from "@/services/api";
 import { computed, ref, watch } from 'vue';
 import { calculateDaysBetween } from "@/shared/utils/calculators/dateCalculator";
 
@@ -19,14 +19,22 @@ export function useWeightHistory(cattleIdRef){
         try {
             loading.value = true;
             rawWeightHistory.value = [];
-            const response = await api.fetchCattleWeightHistoryById(cattleId);
-            
-            rawWeightHistory.value = response.data.sort((a, b) => 
+            const response = await fetchAllPages(
+                (params) => api.fetchCattleWeightHistoryById(cattleId, params),
+            )
+            rawWeightHistory.value = response.items.map((weighing) => ({
+                ...weighing,
+                data: weighing.recordedDate,
+                peso: weighing.weight,
+            })).sort((a, b) =>
                 new Date(a.data) - new Date(b.data)
             );
         } catch (error) {
             console.error('Erro ao buscar histórico do boi:', error);
-            fetchError.value = 'Fala ao carregar o histórico do Boi: ';
+            fetchError.value = getApiErrorMessage(
+                error,
+                'Não foi possível carregar o histórico do boi.',
+            );
             rawWeightHistory.value = []; 
         } finally {
             loading.value = false;
@@ -82,4 +90,4 @@ export function useWeightHistory(cattleIdRef){
         loading,
         fetchError
     }
-} 
+}

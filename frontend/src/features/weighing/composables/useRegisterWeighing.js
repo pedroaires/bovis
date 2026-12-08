@@ -1,11 +1,13 @@
 import { ref , computed} from 'vue';
-import api from '@/services/api';
+import api, { createIdempotencyKey, getApiErrorMessage } from '@/services/api';
 
 export function useRegisterWeighing(){
     const weighingItems = ref([])
     const error = ref (null)
     const submitting = ref(false)
     const weighingDate = ref(new Date().toISOString().slice(0, 10))
+    let pendingKey = null
+    let pendingPayload = null
     
     const canSubmit = computed(() => {
         if (!weighingDate.value || weighingItems.value.length === 0) {
@@ -27,7 +29,6 @@ export function useRegisterWeighing(){
             peso: null,
             pesoStr: '',
             descricao: '',
-            medicacoes: [],
             }
         }).filter(Boolean)
 
@@ -36,17 +37,18 @@ export function useRegisterWeighing(){
     function clear(){
         weighingItems.value = []
         weighingDate.value = new Date().toISOString().slice(0, 10)
+        pendingKey = null
+        pendingPayload = null
     }
     function buildPayload(){
-        const pesagens = weighingItems.value.map(it => ({
-                boiId: it.boiId,
-                peso: it.peso,
-                descricao: it.descricao || null,
-                data: weighingDate.value,
-                medicacoes: it.medicacoes,
+        const items = weighingItems.value.map(it => ({
+                cattleId: it.boiId,
+                weight: it.peso,
+                description: it.descricao || null,
+                recordedDate: weighingDate.value,
             }))
         return {
-            pesagens: pesagens
+            items,
         }
     }
     async function submit(onSuccess){
@@ -54,13 +56,17 @@ export function useRegisterWeighing(){
             submitting.value = true
             error.value = ''
             const payload = buildPayload()
-            await api.createWeighingBatch(payload)
+            const serializedPayload = JSON.stringify(payload)
+            if (!pendingKey || pendingPayload !== serializedPayload) {
+                pendingKey = createIdempotencyKey()
+                pendingPayload = serializedPayload
+            }
+            await api.createWeighingBatch(payload, pendingKey)
             clear()
             if(onSuccess) onSuccess()
 
         } catch (e) {
-            console.error('createWeighing error:', e?.response?.data || e)
-            error.value = e?.response?.data?.message || 'Falha ao cadastrar a pesagem.'
+            error.value = getApiErrorMessage(e, 'Falha ao cadastrar a pesagem.')
         } finally {
             submitting.value = false
         }

@@ -15,7 +15,7 @@
             <v-card-text class="pt-6">
                 <v-alert type="info" variant="tonal" class="mb-4">
                     Você está alterando a data de <strong>{{ groupData ? groupData.totalBois : 0 }}</strong> pesagens.
-                    A data atual é: <strong>{{ groupData ? formatDate(groupData.dataPesagem) : '—' }}</strong>
+                    A data atual é: <strong>{{ groupData ? formatDate(groupData.data) : '—' }}</strong>
                 </v-alert>
 
                 <v-form ref="editFormRef" v-model="formValid">
@@ -56,7 +56,7 @@
                     variant="flat"
                     @click="saveGroupDate"
                     :loading="loading"
-                    :disabled="!formValid || !novaData || novaData === groupData.dataPesagem"
+                    :disabled="!formValid || !novaData || novaData === groupData.data"
                 >
                     Salvar
                 </v-btn>

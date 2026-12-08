@@ -1,4 +1,7 @@
 <template>
+    <v-alert v-if="error" type="error" variant="tonal" class="mb-4">
+        {{ error }}
+    </v-alert>
     <ServerDataTable
         title="Desempenho do Gado"
         :headers="headers"
@@ -9,16 +12,16 @@
         :filter-labels="filterLabels"
         :filter-formatters="filterFormatters"
         @apply-filters="onApplyFilters"
-        @update:options="onOptionsUpdate"
+        @update:options="handleOptionsUpdate"
     >
         <!-- Slot de Filtros -->
         <template #filters="{ filters }">
             <v-row dense>
                 <v-col cols="12" sm="6" md="3">
                     <v-text-field
-                        v-model.number="filters.numeroBoi"
+                        v-model="filters.numeroBoi"
                         label="Número do Boi"
-                        type="number"
+                        type="text"
                         variant="outlined"
                         density="compact"
                         clearable
@@ -30,7 +33,7 @@
                     <v-select
                         v-model="filters.racaId"
                         :items="racas"
-                        item-title="nome"
+                        item-title="displayName"
                         item-value="id"
                         label="Raça"
                         variant="outlined"
@@ -52,70 +55,15 @@
                     />
                 </v-col>
 
-                <v-col cols="12" sm="6" md="3">
-                    <v-text-field
-                        v-model.number="filters.pesoMin"
-                        label="Peso Mínimo (kg)"
-                        type="number"
-                        variant="outlined"
-                        density="compact"
-                        clearable
-                        hide-details
-                    />
-                </v-col>
-
-                <v-col cols="12" sm="6" md="3">
-                    <v-text-field
-                        v-model.number="filters.pesoMax"
-                        label="Peso Máximo (kg)"
-                        type="number"
-                        variant="outlined"
-                        density="compact"
-                        clearable
-                        hide-details
-                    />
-                </v-col>
-
-                <v-col cols="12" sm="6" md="3">
-                    <v-text-field
-                        v-model="filters.dataPesagemInicio"
-                        label="Pesagem de"
-                        type="date"
-                        variant="outlined"
-                        density="compact"
-                        clearable
-                        hide-details
-                    />
-                </v-col>
-
-                <v-col cols="12" sm="6" md="3">
-                    <v-text-field
-                        v-model="filters.dataPesagemFim"
-                        label="Pesagem até"
-                        type="date"
-                        variant="outlined"
-                        density="compact"
-                        clearable
-                        hide-details
-                    />
-                </v-col>
-
-                <v-col cols="12" sm="6" md="3">
-                    <v-text-field
-                        v-model.number="filters.gmdMin"
-                        label="GMD Mínimo (kg/dia)"
-                        type="number"
-                        step="0.1"
-                        variant="outlined"
-                        density="compact"
-                        clearable
-                        hide-details
-                    />
-                </v-col>
             </v-row>
         </template>
 
         <!-- Slots personalizados da tabela -->
+        <template #[`item.estadoBoi`]="{ item }">
+            <v-chip :color="getStatusColor(item.estadoBoi)" size="small">
+                {{ getStatusLabel(item.estadoBoi) }}
+            </v-chip>
+        </template>
         <template #[`item.gmd`]="{ item }">
             <v-chip
                 :color="getGMDColor(item.gmd)"
@@ -151,6 +99,7 @@
 import CattleDetailModal from '@/features/cattle/components/CattleDetailModal.vue';
 import { getGMDColor } from "@/shared/utils/helpers/styleHelpers"
 import { formatPeso, formatGMD } from "@/shared/utils/formatters/weightFormatter"
+import { useCattleStatus } from '@/shared/composables/useCattleStatus';
 
 import { useCattlePerformance } from '../composables/useCattlePerformance';
 import { useCattleFilters } from '../composables/useCattleFilters';
@@ -161,6 +110,7 @@ import ServerDataTable from '@/shared/components/ServerDataTable.vue';
 const {
     cattleSummary,
     loading,
+    error,
     totalElements,
     options,
     headers,
@@ -178,6 +128,7 @@ const {
 
 const showDetailsDialog = ref(false)
 const selectedCattle = ref(null)
+const { getColor: getStatusColor, getLabel: getStatusLabel } = useCattleStatus();
 
 
 
@@ -187,12 +138,16 @@ function onApplyFilters(newFilters) {
     fetchCattleSummary(filters.value)
 }
 
+function handleOptionsUpdate(newOptions) {
+    onOptionsUpdate(newOptions, filters.value)
+}
+
 function openDetails(cattle) {
     selectedCattle.value = cattle
     showDetailsDialog.value = true
 }
 
 onMounted(() => {
-    fetchCattleSummary()
+    fetchCattleSummary(filters.value)
 })
 </script>

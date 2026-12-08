@@ -49,9 +49,13 @@
     </v-navigation-drawer>
 
     <!-- Barra de navegação superior -->
-    <v-app-bar>
-      <v-app-bar-nav-icon @click="drawer = !drawer"></v-app-bar-nav-icon>
-      <v-app-bar-title>BovisApp</v-app-bar-title>
+      <v-app-bar>
+        <v-app-bar-nav-icon @click="drawer = !drawer"></v-app-bar-nav-icon>
+        <v-app-bar-title>BovisApp</v-app-bar-title>
+        <span v-if="authState.user" class="text-body-2 mr-3">
+          {{ authState.user.display_name }}
+        </span>
+        <v-btn variant="text" @click="handleLogout">Sair</v-btn>
             <!-- Botão de cadastro -->
       <v-menu>
         <template #activator="{ props }">
@@ -80,6 +84,15 @@
 
 <script setup>
 import { ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { signOut } from '@/features/auth/authService';
+import { authState } from '@/features/auth/session';
 
 const drawer = ref(null);
+const router = useRouter();
+
+async function handleLogout() {
+  await signOut();
+  await router.replace({ name: 'Login' });
+}
 </script>
