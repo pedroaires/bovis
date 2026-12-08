@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, cast
+from typing import Any
 
 from bovis.application.context import CommandContext
 from bovis.application.ports import (
@@ -29,6 +29,7 @@ from bovis.application.ports import (
 from bovis.application.ports import (
     Treatment as TreatmentEntity,
 )
+from bovis.application.snapshots import audit_snapshot
 from bovis.domain.audit import AuditEvent
 from bovis.domain.cattle import CattleNotFoundError
 from bovis.domain.errors import ValidationError
@@ -119,7 +120,7 @@ class CreateMedication:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state={},
-                new_state=medication.public_dict(),
+                new_state=audit_snapshot(medication),
             ),
         )
         return medication
@@ -157,10 +158,11 @@ class UpdateMedication:
             from bovis.domain.cattle import StaleVersionError
 
             raise StaleVersionError("stale version")
-        prior_state = medication.public_dict()
+        prior_state = audit_snapshot(medication)
         medication.update(display_name=display_name, notes=notes, active=active)
         now = self._clock.now()
         medication.updated_at = now
+        await self._medications.save(medication)
         await self._audit.append(
             AuditEvent(
                 actor_id=context.actor_id,
@@ -170,7 +172,7 @@ class UpdateMedication:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state=prior_state,
-                new_state=medication.public_dict(),
+                new_state=audit_snapshot(medication),
             ),
         )
         return medication
@@ -186,7 +188,7 @@ class ListMedications:
     async def __call__(self) -> list[dict[str, object]]:
         """Return public fields for all medications."""
         medications = await self._medications.list()
-        return [medication.public_dict() for medication in medications]
+        return [audit_snapshot(medication) for medication in medications]
 
 
 class GetMedication:
@@ -201,7 +203,7 @@ class GetMedication:
         medication = await self._medications.get(medication_id)
         if medication is None:
             raise MedicationNotFoundError("medication not found")
-        return medication.public_dict()
+        return audit_snapshot(medication)
 
 
 async def _validate_item_payloads(
@@ -311,7 +313,7 @@ class CreateTreatment:
                 items, treatment_id=treatment_id, identifier=self._identifier, now=now
             ),
         )
-        await self._treatments.add(cast("TreatmentEntity", treatment))
+        await self._treatments.add(treatment)
         await self._audit.append(
             AuditEvent(
                 actor_id=context.actor_id,
@@ -321,7 +323,7 @@ class CreateTreatment:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state={},
-                new_state=treatment.public_dict(),
+                new_state=audit_snapshot(treatment),
             ),
         )
         return treatment
@@ -363,7 +365,7 @@ class UpdateTreatment:
         treatment = await self._treatments.get(treatment_id)
         if treatment is None:
             raise TreatmentNotFoundError("treatment not found")
-        prior_state = treatment.public_dict()
+        prior_state = audit_snapshot(treatment)
         if administration_date is not None and administration_date != treatment.administration_date:
             _require_non_future(administration_date, self._clock.current_date())
             await _require_on_farm_at(self._events, treatment.cattle_id, administration_date)
@@ -380,12 +382,12 @@ class UpdateTreatment:
             description=description,
             veterinarian=veterinarian,
             withdrawal_date=withdrawal_date,
+            items=replacement,
         )
-        if replacement is not None:
-            await self._treatments.replace_items(treatment, replacement)
         if administration_date is not None:
             treatment.administration_date = administration_date
         treatment.updated_at = now
+        await self._treatments.save(treatment)
         await self._audit.append(
             AuditEvent(
                 actor_id=context.actor_id,
@@ -395,7 +397,7 @@ class UpdateTreatment:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state=prior_state,
-                new_state=treatment.public_dict(),
+                new_state=audit_snapshot(treatment),
             ),
         )
         return treatment
@@ -428,7 +430,7 @@ class DeleteTreatment:
             raise TreatmentNotFoundError("treatment not found")
         if reason is None or not reason.strip():
             raise ValidationError("reason is required")
-        prior_state = treatment.public_dict()
+        prior_state = audit_snapshot(treatment)
         await self._treatments.delete(treatment_id)
         now = self._clock.now()
         await self._audit.append(
@@ -476,7 +478,7 @@ class GetTreatmentHistory:
             cattle_id, offset=(pagination.page - 1) * pagination.size, limit=pagination.size
         )
         return {
-            "items": [treatment.public_dict() for treatment in history],
+            "items": [audit_snapshot(treatment) for treatment in history],
             "total": await self._treatments.count_by_cattle(cattle_id),
             "page": pagination.page,
             "size": pagination.size,

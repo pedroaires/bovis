@@ -26,6 +26,7 @@ from bovis.application.ports import (
 from bovis.application.ports import (
     Weighing as WeighingEntity,
 )
+from bovis.application.snapshots import audit_snapshot
 from bovis.application.transaction_ports import TransactionIdempotency
 from bovis.domain.audit import AuditEvent
 from bovis.domain.cattle import CattleNotFoundError
@@ -128,7 +129,7 @@ class CreateWeighing:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state={},
-                new_state=weighing.public_dict(),
+                new_state=audit_snapshot(weighing),
             ),
         )
         return weighing
@@ -164,7 +165,7 @@ class UpdateWeighing:
         weighing = await self._weighings.get(weighing_id)
         if weighing is None:
             raise WeighingNotFoundError("weighing not found")
-        prior_state = weighing.public_dict()
+        prior_state = audit_snapshot(weighing)
         if recorded_date is not None and recorded_date != weighing.recorded_date:
             _require_non_future(recorded_date, self._clock.current_date())
             await _require_on_farm_at(self._events, weighing.cattle_id, recorded_date)
@@ -179,6 +180,7 @@ class UpdateWeighing:
         weighing.update(version=version, weight=weight, description=description)
         if recorded_date is not None and recorded_date != weighing.recorded_date:
             weighing.recorded_date = recorded_date
+        await self._weighings.save(weighing)
         now = self._clock.now()
         await self._audit.append(
             AuditEvent(
@@ -189,7 +191,7 @@ class UpdateWeighing:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state=prior_state,
-                new_state=weighing.public_dict(),
+                new_state=audit_snapshot(weighing),
             ),
         )
         return weighing
@@ -225,7 +227,7 @@ class DeleteWeighing:
             from bovis.domain.cattle import StaleVersionError
 
             raise StaleVersionError("stale version")
-        prior_state = weighing.public_dict()
+        prior_state = audit_snapshot(weighing)
         await self._weighings.delete(weighing_id)
         now = self._clock.now()
         await self._audit.append(
@@ -326,7 +328,7 @@ class CreateWeighingBatch:
                     request_id=context.request_id,
                     timestamp=now,
                     prior_state={},
-                    new_state=weighing.public_dict(),
+                    new_state=audit_snapshot(weighing),
                 ),
             )
             created.append(weighing)
@@ -358,7 +360,7 @@ class IdempotentWeighingBatch:
             return list(replay["body"])
         created = await self.handler(context, items=items)
         body: list[dict[str, Any]] = json.loads(
-            json.dumps([weighing.public_dict() for weighing in created], default=str)
+            json.dumps([audit_snapshot(weighing) for weighing in created], default=str)
         )
         await self.idempotency.store(
             context.actor_id,
@@ -410,6 +412,7 @@ class ChangeWeighingGroupDate:
         for member in members:
             member.update(version=member.version)
             member.recorded_date = new_date
+            await self._weighings.save(member)
         now = self._clock.now()
         for member in members:
             await self._audit.append(
@@ -420,8 +423,8 @@ class ChangeWeighingGroupDate:
                     entity_id=member.id,
                     request_id=context.request_id,
                     timestamp=now,
-                    prior_state={**member.public_dict(), "recorded_date": group_date.isoformat()},
-                    new_state=member.public_dict(),
+                    prior_state={**audit_snapshot(member), "recorded_date": group_date.isoformat()},
+                    new_state=audit_snapshot(member),
                 ),
             )
         return members
@@ -453,7 +456,7 @@ class DeleteWeighingGroup:
         now = self._clock.now()
         deleted: list[int] = []
         for member in members:
-            prior_state = member.public_dict()
+            prior_state = audit_snapshot(member)
             await self._weighings.delete(member.id)
             await self._audit.append(
                 AuditEvent(
@@ -486,7 +489,7 @@ class GetLatestWeight:
         if cattle is None:
             raise CattleNotFoundError("cattle not found")
         history = await self._weighings.list_by_cattle(cattle_id)
-        return history[-1].public_dict() if history else None
+        return audit_snapshot(history[-1]) if history else None
 
 
 class GetWeighingHistory:
@@ -509,7 +512,7 @@ class GetWeighingHistory:
         if cattle is None:
             raise CattleNotFoundError("cattle not found")
         history = await self._weighings.list_by_cattle(cattle_id)
-        return [weighing.public_dict() for weighing in history[: self._limit]]
+        return [audit_snapshot(weighing) for weighing in history[: self._limit]]
 
 
 class GetCattlePerformance:

@@ -44,6 +44,7 @@ from ..dependencies import (
     get_update_weighing_handler,
     get_weight_matrix_handler,
 )
+from ..presenters import present
 from ..schemas.weighing import (
     GroupedSummaryResponse,
     HerdSummaryResponse,
@@ -91,7 +92,7 @@ async def create_weighing(
             recorded_date=request.recorded_date,
             description=request.description,
         )
-        return weighing.public_dict()
+        return present(weighing)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -137,7 +138,7 @@ async def change_weighing_group_date(
     """Move every weighing recorded on one date to a new date atomically."""
     try:
         moved = await handler(context, group_date=group_date, new_date=request.new_date)
-        return [weighing.public_dict() for weighing in moved]
+        return [present(weighing) for weighing in moved]
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -257,7 +258,7 @@ async def update_weighing(
             description=request.description,
             recorded_date=request.recorded_date,
         )
-        return weighing.public_dict()
+        return present(weighing)
     except DomainError as exc:
         _handle_domain_error(exc)
 

@@ -109,7 +109,7 @@ async def existing_cattle(
     event_repo: InMemoryCattleStatusEventRepository,
     clock: FixedClock,
 ) -> Cattle:
-    cattle = Cattle.register_directly(
+    cattle, event = Cattle.register_directly(
         cattle_id=100,
         cattle_number="C001",
         breed_id=existing_breed.id,
@@ -119,7 +119,7 @@ async def existing_cattle(
         created_at=clock.now(),
     )
     await cattle_repo.add(cattle)
-    await event_repo.add(cattle.status_events[0])
+    await event_repo.add(event)
     cattle_repo.commit()
     event_repo.commit()
     return cattle
@@ -434,7 +434,7 @@ class TestMarkCattleDead:
             created_at=clock.now(),
         )
         existing_cattle.status = CattleStatus.DEAD
-        existing_cattle.status_events.append(death_event)
+        await cattle_repo.save(existing_cattle)
         await event_repo.add(death_event)
         event_repo.commit()
 

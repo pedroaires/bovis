@@ -72,6 +72,7 @@ async def test_sale_ineligible_cattle(env, status, archived):
     cattle = await env.cattle.get(ids[0])
     cattle.status = status
     cattle.archived_at = NOW if archived else None
+    await env.cattle.save(cattle)
     with pytest.raises(DomainError):
         await sale(env, ids)
     await env.uow.rollback()

@@ -1,6 +1,7 @@
 """Set-based, counted list projections. No repository-level commits."""
 
 from collections.abc import Mapping
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -67,9 +68,66 @@ class SQLAlchemyPageReader:
             filters=filters,
         )
         rows = await self.session.execute(query)
-        items = [
-            row.to_dict() if resource == "status_history" else row.public_dict()
-            for row in rows.scalars()
-        ]
+        items = [_public_projection(resource, row) for row in rows.scalars()]
         total = await self.session.scalar(count)
         return items, int(total or 0)
+
+
+def _public_projection(resource: ListResource, row: Any) -> dict[str, Any]:
+    """Project the existing public list shape without entity serialization."""
+    fields = {
+        "users": ("id", "email", "display_name", "is_admin", "active", "version"),
+        "breeds": ("id", "name", "display_name", "created_at", "updated_at", "version"),
+        "medications": (
+            "id",
+            "name",
+            "display_name",
+            "active",
+            "notes",
+            "created_at",
+            "updated_at",
+            "version",
+        ),
+        "cattle": (
+            "id",
+            "cattle_number",
+            "breed_id",
+            "origin",
+            "registration_date",
+            "birth_date",
+            "status",
+            "notes",
+            "archived_at",
+            "created_at",
+            "updated_at",
+            "version",
+        ),
+        "status_history": (
+            "id",
+            "cattle_id",
+            "previous_status",
+            "new_status",
+            "effective_date",
+            "reason",
+            "actor_id",
+            "related_transaction_id",
+            "created_at",
+        ),
+        "weighings": (
+            "id",
+            "cattle_id",
+            "weight",
+            "recorded_date",
+            "description",
+            "actor_id",
+            "created_at",
+            "updated_at",
+            "version",
+        ),
+    }[resource]
+    result = {}
+    for field in fields:
+        value = getattr(row, field)
+        key = "cattle_id" if resource == "cattle" and field == "id" else field
+        result[key] = value.isoformat() if isinstance(value, date | datetime) else value
+    return result

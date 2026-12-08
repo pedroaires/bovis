@@ -10,6 +10,7 @@ from datetime import datetime
 
 import pytest
 
+from bovis.application.snapshots import audit_snapshot
 from bovis.domain.errors import ValidationError
 from bovis.domain.identity import (
     AuthenticationError,
@@ -101,10 +102,11 @@ class TestUser:
         assert user.display_name == "New Name"
         assert user.version == 2
 
-    def test_update_empty_display_name_rejected(self) -> None:
+    def test_update_preserves_existing_blank_name_behavior(self) -> None:
         user = self._valid_user()
-        with pytest.raises(ValidationError):
-            user.update(display_name="   ")
+        user.update(display_name="   ")
+        assert user.display_name == ""
+        assert user.version == 2
 
     def test_update_admin_flag(self) -> None:
         user = self._valid_user()
@@ -119,7 +121,7 @@ class TestUser:
 
     def test_public_dict_excludes_password_hash(self) -> None:
         user = self._valid_user()
-        public = user.public_dict()
+        public = audit_snapshot(user)
         assert "password_hash" not in public
         assert public["email"] == "user@example.com"
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from copy import deepcopy
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -23,8 +24,8 @@ class InMemoryWeighingRepository(WeighingRepository):
     def _visible(self) -> list[Weighing]:
         """Return committed and staged weighings excluding staged deletes."""
         return [
-            weighing
-            for weighing in (*self._committed.values(), *self._staged.values())
+            deepcopy(weighing)
+            for weighing in {**self._committed, **self._staged}.values()
             if weighing.id not in self._staged_deletes
         ]
 
@@ -49,12 +50,16 @@ class InMemoryWeighingRepository(WeighingRepository):
         if weighing_id in self._staged_deletes:
             return None
         if weighing_id in self._staged:
-            return self._staged[weighing_id]
-        return self._committed.get(weighing_id)
+            return deepcopy(self._staged[weighing_id])
+        return deepcopy(self._committed.get(weighing_id))
 
     async def add(self, weighing: Weighing) -> None:
         """Stage a weighing for commit."""
-        self._staged[weighing.id] = weighing
+        self._staged[weighing.id] = deepcopy(weighing)
+
+    async def save(self, entity: Weighing) -> None:
+        """Stage an explicit aggregate update."""
+        self._staged[entity.id] = deepcopy(entity)
 
     async def delete(self, weighing_id: int) -> None:
         """Stage a weighing for deletion on commit."""
@@ -120,7 +125,7 @@ class InMemoryWeighingRepository(WeighingRepository):
 
     def commit(self) -> None:
         """Apply staged additions and deletions to committed storage."""
-        self._committed.update(self._staged)
+        self._committed.update(deepcopy(self._staged))
         self._staged.clear()
         for weighing_id in self._staged_deletes:
             self._committed.pop(weighing_id, None)
@@ -134,12 +139,12 @@ class InMemoryWeighingRepository(WeighingRepository):
     @property
     def committed(self) -> dict[int, Weighing]:
         """Return committed weighings (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, Weighing]:
         """Return staged weighings (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)
 
     @property
     def staged_deletes(self) -> set[int]:

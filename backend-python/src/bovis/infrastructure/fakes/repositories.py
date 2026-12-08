@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import TypeVar
 
 T = TypeVar("T")
@@ -18,24 +19,24 @@ class InMemoryRepository[T]:
     async def get(self, entity_id: int) -> T | None:
         """Return a staged or committed entity by ID."""
         if entity_id in self._staged:
-            return self._staged[entity_id]
-        return self._committed.get(entity_id)
+            return deepcopy(self._staged[entity_id])
+        return deepcopy(self._committed.get(entity_id))
 
     async def add(self, entity: T) -> None:
         """Stage an entity for commit."""
-        self._staged[id(entity)] = entity
+        self._staged[id(entity)] = deepcopy(entity)
 
     async def list(self) -> list[T]:
         """Return all committed and staged entities."""
-        return list(self._committed.values()) + list(self._staged.values())
+        return deepcopy(list({**self._committed, **self._staged}.values()))
 
     def stage(self, entity_id: int, entity: T) -> None:
         """Stage an entity under a specific identifier."""
-        self._staged[entity_id] = entity
+        self._staged[entity_id] = deepcopy(entity)
 
     def commit(self) -> None:
         """Move staged entities to committed storage."""
-        self._committed.update(self._staged)
+        self._committed.update(deepcopy(self._staged))
         self._staged.clear()
 
     def rollback(self) -> None:
@@ -45,9 +46,9 @@ class InMemoryRepository[T]:
     @property
     def committed(self) -> dict[int, T]:
         """Return committed entities (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, T]:
         """Return staged entities (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)

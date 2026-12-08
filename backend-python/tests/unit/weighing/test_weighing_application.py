@@ -116,7 +116,7 @@ async def on_farm_cattle(
     )
     await breed_repo.add(breed)
     breed_repo.commit()
-    cattle = Cattle.register_directly(
+    cattle, event = Cattle.register_directly(
         cattle_id=100,
         cattle_number="C001",
         breed_id=1,
@@ -126,7 +126,7 @@ async def on_farm_cattle(
         created_at=clock.now(),
     )
     await cattle_repo.add(cattle)
-    await event_repo.add(cattle.status_events[0])
+    await event_repo.add(event)
     cattle_repo.commit()
     event_repo.commit()
     return cattle
@@ -179,7 +179,7 @@ async def second_cattle(
     breed_repo: InMemoryBreedRepository,
     clock: FixedClock,
 ) -> Cattle:
-    cattle = Cattle.register_directly(
+    cattle, event = Cattle.register_directly(
         cattle_id=101,
         cattle_number="C002",
         breed_id=1,
@@ -189,7 +189,7 @@ async def second_cattle(
         created_at=clock.now(),
     )
     await cattle_repo.add(cattle)
-    await event_repo.add(cattle.status_events[0])
+    await event_repo.add(event)
     cattle_repo.commit()
     event_repo.commit()
     return cattle
@@ -304,7 +304,7 @@ class TestCreateWeighing:
             created_at=clock.now(),
         )
         on_farm_cattle.status = CattleStatus.DEAD
-        on_farm_cattle.status_events.append(death)
+        await cattle_repo.save(on_farm_cattle)
         await event_repo.add(death)
         event_repo.commit()
 

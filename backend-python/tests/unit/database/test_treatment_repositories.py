@@ -17,6 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bovis.infrastructure.database.models import Medication as MedicationORM
 from bovis.infrastructure.database.models import Treatment as TreatmentORM
 from bovis.infrastructure.database.models import TreatmentItem as TreatmentItemORM
+from bovis.infrastructure.database.treatment_mappers import (
+    medication_to_domain,
+    treatment_to_domain,
+)
 from bovis.infrastructure.database.treatment_repositories import (
     SQLAlchemyMedicationRepository,
     SQLAlchemyTreatmentRepository,
@@ -77,9 +81,12 @@ class TestSQLAlchemyMedicationRepository:
     async def test_add_stages_orm_medication(self) -> None:
         session = AsyncMock(spec=AsyncSession)
         repo = SQLAlchemyMedicationRepository(session)
-        medication = _orm_medication()
+        medication = medication_to_domain(_orm_medication())
         await repo.add(medication)
-        session.add.assert_called_once_with(medication)
+        session.add.assert_called_once()
+        staged = session.add.call_args.args[0]
+        assert isinstance(staged, MedicationORM) and staged is not medication
+        assert medication_to_domain(staged) == medication
         session.commit.assert_not_called()
 
     async def test_get_by_name_normalizes_before_query(self) -> None:
@@ -102,9 +109,13 @@ class TestSQLAlchemyTreatmentRepository:
     async def test_add_stages_orm_treatment_with_items(self) -> None:
         session = AsyncMock(spec=AsyncSession)
         repo = SQLAlchemyTreatmentRepository(session)
-        treatment = _orm_treatment()
+        treatment = treatment_to_domain(_orm_treatment())
         await repo.add(treatment)
-        session.add.assert_called_once_with(treatment)
+        session.add.assert_called_once()
+        staged = session.add.call_args.args[0]
+        assert isinstance(staged, TreatmentORM) and staged is not treatment
+        assert all(isinstance(item, TreatmentItemORM) for item in staged.items)
+        assert treatment_to_domain(staged) == treatment
         session.commit.assert_not_called()
 
     async def test_delete_stages_row_deletion(self) -> None:

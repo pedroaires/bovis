@@ -2,16 +2,15 @@
 
 from collections.abc import Sequence
 from copy import deepcopy
-from datetime import date, datetime
+from datetime import date
 from typing import Any, cast
 
 from bovis.application.ports import (
-    Cattle,
     CattleRepository,
     CattleStatusEventRepository,
     WeighingRepository,
 )
-from bovis.domain.cattle import CattleStatus
+from bovis.application.snapshots import audit_snapshot
 from bovis.domain.transaction import (
     Transaction,
     TransactionConflictError,
@@ -78,23 +77,6 @@ class InMemoryTransactionRepository(InMemoryRepository[Transaction]):
     async def save(self, transaction: Transaction) -> None:
         self.stage(transaction.id, transaction)
 
-    async def lock_cattle(self, cattle_ids: Sequence[int]) -> list[Cattle]:
-        result = []
-        for cattle_id in sorted(set(cattle_ids)):
-            cattle = await self.cattle.get(cattle_id)
-            if cattle is not None:
-                result.append(cattle)
-        return result
-
-    async def change_cattle_status(
-        self, cattle_id: int, status: CattleStatus, updated_at: datetime
-    ) -> None:
-        cattle = deepcopy(await self.cattle.get(cattle_id))
-        assert cattle is not None
-        cattle.status, cattle.updated_at = status, updated_at
-        cattle.version += 1
-        await self.cattle.add(cattle)
-
     async def later_history(
         self, cattle_ids: Sequence[int], since: date, exclude_transaction_id: int | None = None
     ) -> list[dict[str, Any]]:
@@ -141,7 +123,7 @@ class InMemoryTransactionRepository(InMemoryRepository[Transaction]):
             reverse=True,
         )
         summaries = [
-            {k: v for k, v in t.public_dict().items() if k != "items"}
+            {k: v for k, v in audit_snapshot(t).items() if k != "items"}
             for t in records[offset : offset + limit]
         ]
         return summaries, len(records)

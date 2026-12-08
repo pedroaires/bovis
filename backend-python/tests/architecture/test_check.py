@@ -8,6 +8,8 @@ imports in infrastructure and API packages.
 import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -36,3 +38,44 @@ def test_infrastructure_and_api_imports_are_allowed() -> None:
     reports = check_package(FIXTURES)
     assert not any("infrastructure/" in line for line in reports)
     assert not any("api/" in line for line in reports)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from sqlalchemy import select",
+        "import asyncpg",
+        "from bovis.infrastructure.database.models import Cattle",
+        "from bovis.api.schemas.cattle import CattleResponse",
+        "from ..infrastructure.database.models import Cattle",
+        "from .. import infrastructure",
+        "from bovis import api",
+    ],
+)
+def test_application_cannot_bypass_domain_repository_boundary(tmp_path, statement):
+    application = tmp_path / "application"
+    application.mkdir()
+    (application / "example.py").write_text(statement)
+    assert len(check_package(tmp_path)) == 1
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from bovis.application.ports import CattleRepository",
+        "from bovis.infrastructure.database.models import Cattle",
+        "from bovis.api.schemas.cattle import CattleResponse",
+    ],
+)
+def test_domain_cannot_depend_on_outer_layers(tmp_path, statement):
+    domain = tmp_path / "domain"
+    domain.mkdir()
+    (domain / "example.py").write_text(statement)
+    assert len(check_package(tmp_path)) == 1
+
+
+def test_documented_src_directory_is_scanned(tmp_path):
+    application = tmp_path / "bovis" / "application"
+    application.mkdir(parents=True)
+    (application / "example.py").write_text("from sqlalchemy import select")
+    assert len(check_package(tmp_path)) == 1

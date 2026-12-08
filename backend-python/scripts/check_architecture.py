@@ -4,7 +4,7 @@
 Enforces the dependency rules decided in the ADRs:
 
 - The ``domain`` package must not import FastAPI or SQLAlchemy.
-- The ``application`` package must not import FastAPI.
+- The ``application`` package must not import HTTP or database infrastructure.
 - ``infrastructure`` and ``api`` packages may import their respective
   dependencies.
 
@@ -17,11 +17,19 @@ from __future__ import annotations
 
 import ast
 import sys
+from importlib.util import resolve_name
 from pathlib import Path
 
 DEFAULT_RULES: dict[str, tuple[str, ...]] = {
-    "domain": ("fastapi", "sqlalchemy", "asyncpg"),
-    "application": ("fastapi",),
+    "domain": (
+        "fastapi",
+        "sqlalchemy",
+        "asyncpg",
+        "bovis.application",
+        "bovis.infrastructure",
+        "bovis.api",
+    ),
+    "application": ("fastapi", "sqlalchemy", "asyncpg", "bovis.infrastructure", "bovis.api"),
 }
 
 
@@ -35,7 +43,9 @@ def _package_for(path: Path, root: Path) -> str | None:
     return first if first in DEFAULT_RULES else None
 
 
-def _forbidden_imports(source: str, forbidden: tuple[str, ...]) -> list[str]:
+def _forbidden_imports(
+    source: str, forbidden: tuple[str, ...], *, package: str = "bovis"
+) -> list[str]:
     """Parse *source* and return any top-level imports from forbidden modules."""
     violations: list[str] = []
     try:
@@ -51,11 +61,16 @@ def _forbidden_imports(source: str, forbidden: tuple[str, ...]) -> list[str]:
                     if name == prefix or name.startswith(f"{prefix}."):
                         violations.append(name)
         elif isinstance(node, ast.ImportFrom):
-            module = node.module
-            if module is None:
-                continue
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = resolve_name("." * node.level + module, package)
+                except ImportError:
+                    violations.append("relative import outside package")
+                    continue
+            names = [module, *(f"{module}.{alias.name}" for alias in node.names)]
             for prefix in forbidden:
-                if module == prefix or module.startswith(f"{prefix}."):
+                if any(name == prefix or name.startswith(f"{prefix}.") for name in names):
                     violations.append(module)
     return violations
 
@@ -63,6 +78,8 @@ def _forbidden_imports(source: str, forbidden: tuple[str, ...]) -> list[str]:
 def check_package(root: Path, rules: dict[str, tuple[str, ...]] | None = None) -> list[str]:
     """Scan *root* for violations and return human-readable report lines."""
     rules = rules or DEFAULT_RULES
+    if (root / "bovis").is_dir():
+        root = root / "bovis"
     reports: list[str] = []
     for path in sorted(root.rglob("*.py")):
         package = _package_for(path, root)
@@ -70,7 +87,8 @@ def check_package(root: Path, rules: dict[str, tuple[str, ...]] | None = None) -
             continue
         forbidden = rules[package]
         source = path.read_text(encoding="utf-8")
-        violations = _forbidden_imports(source, forbidden)
+        package_name = ".".join(("bovis", *path.relative_to(root).parts[:-1]))
+        violations = _forbidden_imports(source, forbidden, package=package_name)
         for violation in violations:
             reports.append(f"{path.relative_to(root)}: forbidden import '{violation}' in {package}")
     return reports

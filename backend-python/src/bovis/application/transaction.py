@@ -20,6 +20,7 @@ from bovis.application.ports import (
     Identifier,
     UnitOfWork,
 )
+from bovis.application.snapshots import audit_snapshot
 from bovis.application.transaction_ports import TransactionIdempotency, TransactionRepository
 from bovis.domain.audit import AuditEvent
 from bovis.domain.cattle import (
@@ -219,10 +220,10 @@ class TransactionCommands:
                 "cattle",
                 cattle.id,
                 {},
-                cattle.public_dict(),
+                audit_snapshot(cattle),
                 transaction_id,
             )
-        response = transaction.public_dict()
+        response = audit_snapshot(transaction)
         audit_state = {
             **response,
             **(
@@ -274,7 +275,7 @@ class TransactionCommands:
             raise ValidationError("sale requires distinct cattle")
         for cattle_id in sorted(ids):
             self.uow.request_lock("cattle", cattle_id)
-        cattle_records = await self.transactions.lock_cattle(sorted(ids))
+        cattle_records = await self.cattle.lock_cattle(sorted(ids))
         if len(cattle_records) != len(ids):
             raise CattleNotFoundError("cattle not found")
         records = {c.id: c for c in cattle_records}
@@ -319,8 +320,9 @@ class TransactionCommands:
         )
         await self.transactions.save(transaction)
         for cattle in cattle_records:
-            prior = cattle.public_dict()
-            await self.transactions.change_cattle_status(cattle.id, CattleStatus.SOLD, now)
+            prior = audit_snapshot(cattle)
+            cattle.sell(updated_at=now)
+            await self.cattle.save(cattle)
             await self.events.add(
                 CattleStatusEvent(
                     id=self.identifier.next_id(),
@@ -334,18 +336,16 @@ class TransactionCommands:
                     related_transaction_id=transaction.id,
                 )
             )
-            changed = await self.cattle.get(cattle.id)
-            assert changed is not None
             await self._audit(
                 context,
                 "CATTLE_SALE",
                 "cattle",
                 cattle.id,
                 prior,
-                changed.public_dict(),
+                audit_snapshot(cattle),
                 transaction.id,
             )
-        response = transaction.public_dict()
+        response = audit_snapshot(transaction)
         await self._audit(
             context, "TRANSACTION_SALE", "transaction", transaction.id, {}, response, transaction.id
         )
@@ -379,11 +379,11 @@ class TransactionCommands:
             "TRANSACTION_METADATA_UPDATE",
             "transaction",
             original.id,
-            original.public_dict(),
-            corrected.public_dict(),
+            audit_snapshot(original),
+            audit_snapshot(corrected),
             original.id,
         )
-        return corrected.public_dict()
+        return audit_snapshot(corrected)
 
     async def reverse(
         self,
@@ -415,7 +415,7 @@ class TransactionCommands:
         ids = [item.cattle_id for item in original.items]
         for cattle_id in sorted(ids):
             self.uow.request_lock("cattle", cattle_id)
-        cattle_records = await self.transactions.lock_cattle(sorted(ids))
+        cattle_records = await self.cattle.lock_cattle(sorted(ids))
         if len(cattle_records) != len(ids):
             raise CattleNotFoundError("cattle not found")
         blockers = await self.transactions.later_history(
@@ -472,8 +472,12 @@ class TransactionCommands:
         )
         target_status = CattleStatus.ON_FARM if is_sale else CattleStatus.REMOVED
         for cattle in cattle_records:
-            prior = cattle.public_dict()
-            await self.transactions.change_cattle_status(cattle.id, target_status, now)
+            prior = audit_snapshot(cattle)
+            if is_sale:
+                cattle.restore_after_sale(updated_at=now)
+            else:
+                cattle.remove_after_purchase(updated_at=now)
+            await self.cattle.save(cattle)
             await self.events.add(
                 CattleStatusEvent(
                     id=self.identifier.next_id(),
@@ -487,19 +491,17 @@ class TransactionCommands:
                     related_transaction_id=reversal_id,
                 )
             )
-            changed = await self.cattle.get(cattle.id)
-            assert changed is not None
             await self._audit(
                 context,
                 "CATTLE_TRANSACTION_REVERSE",
                 "cattle",
                 cattle.id,
                 prior,
-                changed.public_dict(),
+                audit_snapshot(cattle),
                 reversal_id,
                 reason.strip(),
             )
-        response = reversal.public_dict()
+        response = audit_snapshot(reversal)
         evidence = {
             **response,
             **(
@@ -513,7 +515,7 @@ class TransactionCommands:
             "TRANSACTION_REVERSE",
             "transaction",
             original.id,
-            original.public_dict(),
+            audit_snapshot(original),
             evidence,
             reversal_id,
             reason.strip(),
@@ -536,7 +538,7 @@ class TransactionQueries:
         transaction = await self.transactions.get(transaction_id)
         if transaction is None:
             raise TransactionNotFoundError("transaction not found")
-        return transaction.public_dict()
+        return audit_snapshot(transaction)
 
     async def list(
         self,

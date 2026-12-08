@@ -4,7 +4,7 @@ No repository commits. Compiled-SQL tests check intent, not real concurrency.
 """
 
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -12,8 +12,7 @@ from sqlalchemy import Select, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from bovis.application.ports import Cattle as CattleEntity
-from bovis.domain.cattle import CattleStatus
+from bovis.domain.cattle import StaleVersionError
 from bovis.domain.transaction import (
     PricingModel,
     Transaction,
@@ -23,23 +22,12 @@ from bovis.domain.transaction import (
     TransactionState,
 )
 from bovis.infrastructure.database.models import (
-    Cattle,
     CattleStatusEvent,
     Treatment,
     Weighing,
 )
 from bovis.infrastructure.database.models import Transaction as TransactionORM
 from bovis.infrastructure.database.models import TransactionItem as TransactionItemORM
-
-
-def cattle_lock_query(cattle_ids: Sequence[int]) -> Select[Cattle]:
-    return (
-        select(Cattle)
-        .where(Cattle.id.in_(sorted(set(cattle_ids))))
-        .order_by(Cattle.id)
-        .with_for_update(of=Cattle)
-        .execution_options(populate_existing=True)
-    )
 
 
 def transaction_detail_query(
@@ -52,7 +40,11 @@ def transaction_detail_query(
             selectinload(TransactionORM.items),
         )
     )
-    return query.with_for_update(of=TransactionORM) if for_update else query
+    return (
+        query.with_for_update(of=TransactionORM).execution_options(populate_existing=True)
+        if for_update
+        else query
+    )
 
 
 def later_history_query(
@@ -165,6 +157,7 @@ def to_domain(record: TransactionORM, reversal_id: int | None = None) -> Transac
 class SQLAlchemyTransactionRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+        self._loaded: dict[int, tuple[Transaction, TransactionORM, int]] = {}
 
     async def get(self, transaction_id: int, *, for_update: bool = False) -> Transaction | None:
         result = await self.session.execute(
@@ -176,10 +169,13 @@ class SQLAlchemyTransactionRepository:
         reversal = await self.session.scalar(
             select(TransactionORM.id).where(TransactionORM.reversal_of_id == transaction_id),
         )
-        return to_domain(record, reversal)
+        entity = to_domain(record, reversal)
+        self._loaded[id(entity)] = (entity, record, record.version)
+        return entity
 
     async def save(self, transaction: Transaction) -> None:
-        record = await self.session.get(TransactionORM, transaction.id)
+        loaded = self._loaded.get(id(transaction))
+        record = loaded[1] if loaded else await self.session.get(TransactionORM, transaction.id)
         if record is None:
             self.session.add(
                 TransactionORM(
@@ -214,6 +210,9 @@ class SQLAlchemyTransactionRepository:
                 )
             )
             return
+        expected = loaded[2] if loaded else transaction.version - 1
+        if record.version != expected or transaction.version < expected:
+            raise StaleVersionError("stale version")
         retained = to_domain(record)
         for field in (
             "operation",
@@ -232,19 +231,7 @@ class SQLAlchemyTransactionRepository:
                 raise TransactionConflictError("posted transaction structure is immutable")
         for field in ("counterparty", "description", "state", "updated_at", "version"):
             setattr(record, field, getattr(transaction, field))
-
-    async def lock_cattle(self, cattle_ids: Sequence[int]) -> list[CattleEntity]:
-        result = await self.session.execute(cattle_lock_query(cattle_ids))
-        return list(result.scalars().all())
-
-    async def change_cattle_status(
-        self, cattle_id: int, status: CattleStatus, updated_at: datetime
-    ) -> None:
-        record = await self.session.get(Cattle, cattle_id)
-        if record is None:
-            raise TransactionConflictError("locked cattle no longer exists")
-        record.status, record.updated_at = status, updated_at
-        record.version += 1
+        self._loaded[id(transaction)] = (transaction, record, transaction.version)
 
     async def later_history(
         self, cattle_ids: Sequence[int], since: date, exclude_transaction_id: int | None = None

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from copy import deepcopy
+
 from bovis.application.ports import (
     Breed,
     BreedRepository,
@@ -24,25 +27,25 @@ class InMemoryBreedRepository(BreedRepository):
     async def get(self, breed_id: int) -> Breed | None:
         """Return a staged or committed breed by ID."""
         if breed_id in self._staged:
-            return self._staged[breed_id]
-        return self._committed.get(breed_id)
+            return deepcopy(self._staged[breed_id])
+        return deepcopy(self._committed.get(breed_id))
 
     async def get_by_name(self, name: str) -> Breed | None:
         """Return a breed by normalized name."""
         normalized = normalize_breed_name(name)
-        for breed in (*self._committed.values(), *self._staged.values()):
+        for breed in {**self._committed, **self._staged}.values():
             if breed.name == normalized:
-                return breed
+                return deepcopy(breed)
         return None
 
     async def add(self, breed: Breed) -> None:
         """Stage a breed for commit."""
-        self._staged[breed.id] = breed
+        self._staged[breed.id] = deepcopy(breed)
 
     async def list(self) -> list[Breed]:
         """Return all committed and staged breeds ordered by ID."""
         return sorted(
-            list(self._committed.values()) + list(self._staged.values()),
+            deepcopy(list({**self._committed, **self._staged}.values())),
             key=lambda b: b.id,
         )
 
@@ -53,7 +56,7 @@ class InMemoryBreedRepository(BreedRepository):
 
     def commit(self) -> None:
         """Move staged breeds to committed storage."""
-        self._committed.update(self._staged)
+        self._committed.update(deepcopy(self._staged))
         self._staged.clear()
 
     def rollback(self) -> None:
@@ -63,12 +66,12 @@ class InMemoryBreedRepository(BreedRepository):
     @property
     def committed(self) -> dict[int, Breed]:
         """Return committed breeds (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, Breed]:
         """Return staged breeds (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)
 
 
 class InMemoryCattleRepository(CattleRepository):
@@ -78,12 +81,27 @@ class InMemoryCattleRepository(CattleRepository):
         """Initialize empty committed and staged storage."""
         self._committed: dict[int, Cattle] = {}
         self._staged: dict[int, Cattle] = {}
+        self.lock_requests: list[int] = []
+
+    async def lock_cattle(self, cattle_ids: Sequence[int]) -> list[Cattle]:
+        """Record sorted unique lock requests and return detached domain entities."""
+        result = []
+        for cattle_id in sorted(set(cattle_ids)):
+            self.lock_requests.append(cattle_id)
+            cattle = await self.get(cattle_id)
+            if cattle is not None:
+                result.append(cattle)
+        return result
+
+    async def save(self, entity: Cattle) -> None:
+        """Stage an explicit aggregate update."""
+        self._staged[entity.id] = deepcopy(entity)
 
     async def get(self, cattle_id: int) -> Cattle | None:
         """Return a staged or committed cattle by ID."""
         if cattle_id in self._staged:
-            return self._staged[cattle_id]
-        return self._committed.get(cattle_id)
+            return deepcopy(self._staged[cattle_id])
+        return deepcopy(self._committed.get(cattle_id))
 
     async def get_by_number_and_operational(self, cattle_number: str) -> Cattle | None:
         """Return the operational cattle with the given number."""
@@ -93,7 +111,7 @@ class InMemoryCattleRepository(CattleRepository):
     async def list_operational_by_number(self, cattle_number: str) -> list[Cattle]:
         return sorted(
             (
-                c
+                deepcopy(c)
                 for c in {**self._committed, **self._staged}.values()
                 if c.cattle_number == cattle_number.strip() and c.is_operational()
             ),
@@ -102,12 +120,12 @@ class InMemoryCattleRepository(CattleRepository):
 
     async def add(self, cattle: Cattle) -> None:
         """Stage a cattle record for commit."""
-        self._staged[cattle.id] = cattle
+        self._staged[cattle.id] = deepcopy(cattle)
 
     async def list_all(self) -> list[Cattle]:
         """Return all cattle ordered by ID."""
         return sorted(
-            list(self._committed.values()) + list(self._staged.values()),
+            deepcopy(list({**self._committed, **self._staged}.values())),
             key=lambda c: c.id,
         )
 
@@ -122,7 +140,7 @@ class InMemoryCattleRepository(CattleRepository):
     ) -> list[Cattle]:
         """Return matching cattle ordered by ID."""
         results: list[Cattle] = []
-        for cattle in (*self._committed.values(), *self._staged.values()):
+        for cattle in {**self._committed, **self._staged}.values():
             if cattle_number is not None and cattle.cattle_number != cattle_number:
                 continue
             if breed_id is not None and cattle.breed_id != breed_id:
@@ -133,20 +151,20 @@ class InMemoryCattleRepository(CattleRepository):
                 continue
             if archived is not None and (cattle.archived_at is not None) != archived:
                 continue
-            results.append(cattle)
+            results.append(deepcopy(cattle))
         return sorted(results, key=lambda c: c.id)
 
     async def count_by_breed_id(self, breed_id: int) -> int:
         """Return the number of cattle referencing the breed."""
         return sum(
             1
-            for cattle in (*self._committed.values(), *self._staged.values())
+            for cattle in {**self._committed, **self._staged}.values()
             if cattle.breed_id == breed_id
         )
 
     def commit(self) -> None:
         """Move staged cattle to committed storage."""
-        self._committed.update(self._staged)
+        self._committed.update(deepcopy(self._staged))
         self._staged.clear()
 
     def rollback(self) -> None:
@@ -156,12 +174,12 @@ class InMemoryCattleRepository(CattleRepository):
     @property
     def committed(self) -> dict[int, Cattle]:
         """Return committed cattle (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, Cattle]:
         """Return staged cattle (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)
 
 
 class InMemoryCattleStatusEventRepository(CattleStatusEventRepository):
@@ -175,25 +193,25 @@ class InMemoryCattleStatusEventRepository(CattleStatusEventRepository):
     async def get(self, event_id: int) -> CattleStatusEvent | None:
         """Return a staged or committed event by ID."""
         if event_id in self._staged:
-            return self._staged[event_id]
-        return self._committed.get(event_id)
+            return deepcopy(self._staged[event_id])
+        return deepcopy(self._committed.get(event_id))
 
     async def add(self, event: CattleStatusEvent) -> None:
         """Stage an event for commit."""
-        self._staged[event.id] = event
+        self._staged[event.id] = deepcopy(event)
 
     async def list_by_cattle(self, cattle_id: int) -> list[CattleStatusEvent]:
         """Return all events for a cattle ordered by effective date then ID."""
         events = [
-            event
-            for event in (*self._committed.values(), *self._staged.values())
+            deepcopy(event)
+            for event in {**self._committed, **self._staged}.values()
             if event.cattle_id == cattle_id
         ]
         return sorted(events, key=lambda e: (e.effective_date, e.id))
 
     def commit(self) -> None:
         """Move staged events to committed storage."""
-        self._committed.update(self._staged)
+        self._committed.update(deepcopy(self._staged))
         self._staged.clear()
 
     def rollback(self) -> None:
@@ -203,12 +221,12 @@ class InMemoryCattleStatusEventRepository(CattleStatusEventRepository):
     @property
     def committed(self) -> dict[int, CattleStatusEvent]:
         """Return committed events (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, CattleStatusEvent]:
         """Return staged events (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)
 
 
 __all__ = [

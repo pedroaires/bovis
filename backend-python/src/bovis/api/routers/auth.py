@@ -13,8 +13,8 @@ from bovis.application.identity import (
     RefreshAccessToken,
     RefreshRejection,
 )
-from bovis.application.ports import User as UserEntity
 from bovis.domain.errors import DomainError
+from bovis.domain.identity import User as UserEntity
 
 from ..dependencies import (
     get_current_user,
@@ -22,6 +22,7 @@ from ..dependencies import (
     get_logout_handler,
     get_refresh_handler,
 )
+from ..presenters import present
 from ..problem_details import ProblemDetail
 from ..schemas.identity import (
     LoginRequest,
@@ -96,7 +97,7 @@ async def me(
     current_user: Annotated[UserEntity, Depends(get_current_user)],
 ) -> dict[str, object]:
     """Return the authenticated user's public account fields."""
-    return current_user.public_dict()
+    return present(current_user)
 
 
 __all__ = ["router"]

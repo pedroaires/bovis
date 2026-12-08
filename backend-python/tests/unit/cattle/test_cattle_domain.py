@@ -10,6 +10,7 @@ from datetime import date, datetime
 
 import pytest
 
+from bovis.application.snapshots import audit_snapshot
 from bovis.domain.cattle import (
     Breed,
     Cattle,
@@ -119,7 +120,7 @@ class TestCattleStatusEvent:
             new_status=CattleStatus.ON_FARM,
             reason="direct registration",
         )
-        data = event.to_dict()
+        data = audit_snapshot(event)
         assert data["new_status"] == "ON_FARM"
         assert data["previous_status"] is None
         assert data["reason"] == "direct registration"
@@ -160,7 +161,7 @@ class TestCattle:
             self._valid_cattle(status="")
 
     def test_direct_registration_factory_creates_on_farm_cattle(self) -> None:
-        cattle = Cattle.register_directly(
+        cattle, event = Cattle.register_directly(
             cattle_id=1,
             cattle_number="C001",
             breed_id=10,
@@ -171,8 +172,10 @@ class TestCattle:
         )
         assert cattle.status == CattleStatus.ON_FARM
         assert cattle.origin == CattleOrigin.DIRECT_REGISTRATION
-        assert len(cattle.status_events) == 1
-        assert cattle.status_events[0].new_status == CattleStatus.ON_FARM
+        assert not hasattr(cattle, "status_events")
+        assert event.new_status == CattleStatus.ON_FARM
+        assert event.cattle_id == cattle.id
+        assert event.created_at == cattle.created_at
 
     def test_operational_requires_on_farm_and_not_archived(self) -> None:
         operational = self._valid_cattle()
@@ -219,7 +222,7 @@ class TestCattle:
                 event_id=2,
             )
 
-    def test_mark_dead_appends_event_and_changes_status(self) -> None:
+    def test_mark_dead_returns_event_and_changes_status(self) -> None:
         cattle = self._valid_cattle()
         event = cattle.mark_dead(
             effective_date=date(2026, 1, 20),
@@ -231,6 +234,46 @@ class TestCattle:
         assert event.new_status == CattleStatus.DEAD
         assert event.previous_status == CattleStatus.ON_FARM
         assert cattle.version == 2
+        assert event.created_at == cattle.updated_at == datetime(2026, 1, 15, 10, 0)
+        assert not hasattr(cattle, "status_events")
+
+    @pytest.mark.parametrize(
+        ("method", "source", "target"),
+        [
+            ("sell", CattleStatus.ON_FARM, CattleStatus.SOLD),
+            ("restore_after_sale", CattleStatus.SOLD, CattleStatus.ON_FARM),
+            ("remove_after_purchase", CattleStatus.ON_FARM, CattleStatus.REMOVED),
+        ],
+    )
+    def test_transaction_transition_updates_status_version_timestamp(
+        self, method: str, source: CattleStatus, target: CattleStatus
+    ) -> None:
+        cattle = self._valid_cattle(status=source, version=4)
+        updated_at = datetime(2026, 1, 20, 10, 0)
+        getattr(cattle, method)(updated_at=updated_at)
+        assert cattle.status == target
+        assert cattle.version == 5
+        assert cattle.updated_at == updated_at
+
+    @pytest.mark.parametrize(
+        ("method", "source"),
+        [
+            ("sell", CattleStatus.ON_FARM),
+            ("restore_after_sale", CattleStatus.SOLD),
+            ("remove_after_purchase", CattleStatus.ON_FARM),
+        ],
+    )
+    def test_transaction_transition_rejects_other_statuses(
+        self, method: str, source: CattleStatus
+    ) -> None:
+        for status in CattleStatus:
+            if status == source:
+                continue
+            cattle = self._valid_cattle(status=status)
+            before = audit_snapshot(cattle)
+            with pytest.raises(InvalidLifecycleTransitionError):
+                getattr(cattle, method)(updated_at=datetime(2026, 1, 20))
+            assert audit_snapshot(cattle) == before
 
     def test_archive_sets_archived_at(self) -> None:
         cattle = self._valid_cattle()
@@ -239,9 +282,9 @@ class TestCattle:
         assert cattle.archived_at == archived_at
         assert cattle.status == CattleStatus.ON_FARM
 
-    def test_public_dict_excludes_internal_state(self) -> None:
+    def test_snapshot_excludes_internal_state(self) -> None:
         cattle = self._valid_cattle()
-        public = cattle.public_dict()
+        public = audit_snapshot(cattle)
         assert public["cattle_id"] == 1
         assert public["status"] == "ON_FARM"
         assert "status_events" not in public

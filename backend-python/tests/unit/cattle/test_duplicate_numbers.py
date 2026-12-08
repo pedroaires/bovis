@@ -27,7 +27,7 @@ async def setup_registration():
         RecordingAuditStore(),
     )
     await breeds.add(Breed(1, "angus", "Angus", NOW, NOW))
-    first = Cattle.register_directly(
+    first, _ = Cattle.register_directly(
         cattle_id=1,
         cattle_number="A1",
         breed_id=1,
@@ -90,8 +90,12 @@ async def test_confirmation_preserves_ids_and_audits_all_matches():
 
 async def test_inactive_matches_do_not_require_confirmation():
     handler, cattle, events, audit = await setup_registration()
-    (await cattle.get(1)).status = CattleStatus.SOLD
-    (await cattle.get(2)).archived_at = NOW
+    first = await cattle.get(1)
+    first.sell(updated_at=NOW)
+    await cattle.save(first)
+    second = await cattle.get(2)
+    second.archive(archived_at=NOW)
+    await cattle.save(second)
     result = await register(handler)
     assert result.status == CattleStatus.ON_FARM
     assert "duplicate_number_confirmation" not in audit.staged[0].new_state

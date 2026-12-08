@@ -18,6 +18,7 @@ from ..dependencies import (
     get_paged_queries,
     get_update_user_handler,
 )
+from ..presenters import present
 from ..schemas.identity import (
     CreateUserRequest,
     UpdateUserRequest,
@@ -61,7 +62,7 @@ async def create_user(
             password=request.password,
             is_admin=request.is_admin,
         )
-        return user.public_dict()
+        return present(user)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -83,7 +84,7 @@ async def update_user(
             is_admin=request.is_admin,
             active=request.active,
         )
-        return user.public_dict()
+        return present(user)
     except DomainError as exc:
         _handle_domain_error(exc)
 

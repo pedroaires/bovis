@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import pytest
 
+from bovis.application.snapshots import audit_snapshot
 from bovis.domain.errors import ValidationError
 from bovis.domain.weighing import (
     BatchItemError,
@@ -97,7 +98,7 @@ class TestWeighing:
 
     def test_public_dict_uses_snake_case_keys(self) -> None:
         weighing = self._valid_weighing()
-        data = weighing.public_dict()
+        data = audit_snapshot(weighing)
         assert data["cattle_id"] == 100
         assert data["weight"] == Decimal("320.50")
         assert "actor_id" in data

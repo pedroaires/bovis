@@ -12,6 +12,7 @@ from decimal import Decimal
 
 import pytest
 
+from bovis.application.snapshots import audit_snapshot
 from bovis.domain.cattle import CattleStatus, CattleStatusEvent, StaleVersionError
 from bovis.domain.errors import ValidationError
 from bovis.domain.lifecycle import LifecycleDateConflictError, LifecycleTimeline
@@ -106,7 +107,7 @@ class TestMedication:
         assert medication.notes is None
 
     def test_public_dict_uses_snake_case_keys(self) -> None:
-        data = self._medication().public_dict()
+        data = audit_snapshot(self._medication())
         assert data["name"] == "ivermectin"
         assert data["display_name"] == "Ivermectin"
         assert data["active"] is True
@@ -140,7 +141,7 @@ class TestTreatmentItemDosage:
             _item(unit="   ")
 
     def test_public_dict_carries_item_details(self) -> None:
-        data = _item().public_dict()
+        data = audit_snapshot(_item())
         assert data["medication_id"] == 5
         assert data["dosage"] == Decimal("12.500")
         assert data["unit"] == "mL"
@@ -198,7 +199,7 @@ class TestTreatmentCorrection:
         assert treatment.version == 2
 
     def test_public_dict_includes_items_for_deletion_audit(self) -> None:
-        data = _treatment().public_dict()
+        data = audit_snapshot(_treatment())
         assert data["description"] == "Quarterly parasite control"
         assert isinstance(data["items"], list)
         assert data["items"][0]["medication_id"] == 5

@@ -24,6 +24,7 @@ from bovis.application.ports import (
 from bovis.application.ports import (
     Cattle as CattleEntity,
 )
+from bovis.application.snapshots import audit_snapshot
 from bovis.domain.audit import AuditEvent
 from bovis.domain.cattle import (
     Breed,
@@ -84,7 +85,7 @@ class CreateBreed:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state={},
-                new_state=breed.public_dict(),
+                new_state=audit_snapshot(breed),
             ),
         )
         return breed
@@ -124,7 +125,7 @@ class DeleteBreed:
                 entity_id=breed_id,
                 request_id=context.request_id,
                 timestamp=now,
-                prior_state=breed.public_dict(),
+                prior_state=audit_snapshot(breed),
                 new_state={},
                 reason="catalog cleanup",
             ),
@@ -141,7 +142,7 @@ class ListBreeds:
     async def __call__(self) -> list[dict[str, object]]:
         """Return public fields for all breeds."""
         breeds = await self._breeds.list()
-        return [breed.public_dict() for breed in breeds]
+        return [audit_snapshot(breed) for breed in breeds]
 
 
 class GetBreed:
@@ -156,7 +157,7 @@ class GetBreed:
         breed = await self._breeds.get(breed_id)
         if breed is None:
             raise BreedNotFoundError("breed not found")
-        return breed.public_dict()
+        return audit_snapshot(breed)
 
 
 class RegisterCattleDirectly:
@@ -205,7 +206,7 @@ class RegisterCattleDirectly:
         now = self._clock.now()
         cattle_id = self._identifier.next_id()
         event_id = self._identifier.next_id()
-        cattle = Cattle.register_directly(
+        cattle, event = Cattle.register_directly(
             cattle_id=cattle_id,
             cattle_number=cattle_number,
             breed_id=breed_id,
@@ -217,7 +218,7 @@ class RegisterCattleDirectly:
             created_at=now,
         )
         await self._cattle.add(cattle)
-        await self._events.add(cattle.status_events[0])
+        await self._events.add(event)
         await self._audit.append(
             AuditEvent(
                 actor_id=context.actor_id,
@@ -228,7 +229,7 @@ class RegisterCattleDirectly:
                 timestamp=now,
                 prior_state={},
                 new_state={
-                    **cattle.public_dict(),
+                    **audit_snapshot(cattle),
                     **(
                         {
                             "duplicate_number_confirmation": {
@@ -257,7 +258,7 @@ class GetCattle:
         cattle = await self._cattle.get(cattle_id)
         if cattle is None:
             raise CattleNotFoundError("cattle not found")
-        return cattle.public_dict()
+        return audit_snapshot(cattle)
 
 
 class ListCattle:
@@ -270,7 +271,7 @@ class ListCattle:
     async def __call__(self) -> list[dict[str, object]]:
         """Return public fields for all cattle."""
         cattle_list = await self._cattle.list_all()
-        return [cattle.public_dict() for cattle in cattle_list]
+        return [audit_snapshot(cattle) for cattle in cattle_list]
 
 
 class UpdateCattleMetadata:
@@ -300,8 +301,9 @@ class UpdateCattleMetadata:
         cattle = await self._cattle.get(cattle_id)
         if cattle is None:
             raise CattleNotFoundError("cattle not found")
-        prior_state = cattle.public_dict()
+        prior_state = audit_snapshot(cattle)
         cattle.update_metadata(version=version, notes=notes, birth_date=birth_date)
+        await self._cattle.save(cattle)
         now = self._clock.now()
         await self._audit.append(
             AuditEvent(
@@ -312,7 +314,7 @@ class UpdateCattleMetadata:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state=prior_state,
-                new_state=cattle.public_dict(),
+                new_state=audit_snapshot(cattle),
             ),
         )
         return cattle
@@ -353,7 +355,7 @@ class MarkCattleDead:
         history = await self._events.list_by_cattle(cattle_id)
         timeline = LifecycleTimeline.from_status_events(history)
         timeline.validate_transition_date(target=effective_date)
-        prior_state = cattle.public_dict()
+        prior_state = audit_snapshot(cattle)
         event_id = self._identifier.next_id()
         event = cattle.mark_dead(
             effective_date=effective_date,
@@ -362,6 +364,7 @@ class MarkCattleDead:
             event_id=event_id,
         )
         await self._events.add(event)
+        await self._cattle.save(cattle)
         now = self._clock.now()
         await self._audit.append(
             AuditEvent(
@@ -372,7 +375,7 @@ class MarkCattleDead:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state=prior_state,
-                new_state=cattle.public_dict(),
+                new_state=audit_snapshot(cattle),
                 reason=reason,
             ),
         )
@@ -403,9 +406,10 @@ class ArchiveCattle:
         cattle = await self._cattle.get(cattle_id)
         if cattle is None:
             raise CattleNotFoundError("cattle not found")
-        prior_state = cattle.public_dict()
+        prior_state = audit_snapshot(cattle)
         now = self._clock.now()
         cattle.archive(archived_at=now)
+        await self._cattle.save(cattle)
         await self._audit.append(
             AuditEvent(
                 actor_id=context.actor_id,
@@ -415,7 +419,7 @@ class ArchiveCattle:
                 request_id=context.request_id,
                 timestamp=now,
                 prior_state=prior_state,
-                new_state=cattle.public_dict(),
+                new_state=audit_snapshot(cattle),
                 reason="archival",
             ),
         )
@@ -440,7 +444,7 @@ class GetCattleHistory:
         if cattle is None:
             raise CattleNotFoundError("cattle not found")
         events = await self._events.list_by_cattle(cattle_id)
-        return [event.to_dict() for event in events]
+        return [audit_snapshot(event) for event in events]
 
 
 class SearchCattle:
@@ -472,7 +476,7 @@ class SearchCattle:
             origin=origin_value,
             archived=archived,
         )
-        return [cattle.public_dict() for cattle in results]
+        return [audit_snapshot(cattle) for cattle in results]
 
 
 __all__ = [

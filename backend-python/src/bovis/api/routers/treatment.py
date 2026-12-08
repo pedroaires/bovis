@@ -32,6 +32,7 @@ from ..dependencies import (
     get_update_medication_handler,
     get_update_treatment_handler,
 )
+from ..presenters import present
 from ..schemas.treatment import (
     MedicationCreateRequest,
     MedicationResponse,
@@ -78,7 +79,7 @@ async def create_medication(
             display_name=request.display_name,
             notes=request.notes,
         )
-        return medication.public_dict()
+        return present(medication)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -121,7 +122,7 @@ async def update_medication(
             notes=request.notes,
             active=request.active,
         )
-        return medication.public_dict()
+        return present(medication)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -161,7 +162,7 @@ async def create_treatment(
                 for item in request.items
             ],
         )
-        return treatment.public_dict()
+        return present(treatment)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -206,7 +207,7 @@ async def update_treatment(
                 else None
             ),
         )
-        return treatment.public_dict()
+        return present(treatment)
     except DomainError as exc:
         _handle_domain_error(exc)
 

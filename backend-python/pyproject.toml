@@ -81,4 +81,4 @@ testpaths = ["tests"]
 [tool.bovis.architecture]
 # Module dependency rules are enforced by scripts/check_architecture.py.
 # domain: no fastapi, sqlalchemy, asyncpg
-# application: no fastapi
+# application: no fastapi, sqlalchemy, asyncpg, bovis.infrastructure, bovis.api

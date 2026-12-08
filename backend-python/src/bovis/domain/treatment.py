@@ -122,19 +122,6 @@ class Medication:
             self.active = active
         self.version += 1
 
-    def public_dict(self) -> dict[str, object]:
-        """Return public medication fields as a dictionary."""
-        return {
-            "id": self.id,
-            "name": self.name,
-            "display_name": self.display_name,
-            "active": self.active,
-            "notes": self.notes,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
-            "version": self.version,
-        }
-
 
 @dataclass
 class TreatmentItem:
@@ -162,20 +149,6 @@ class TreatmentItem:
         if not self.unit or not self.unit.strip():
             raise ValidationError("unit is required")
         self.unit = self.unit.strip()
-
-    def public_dict(self) -> dict[str, object]:
-        """Return public treatment-item fields as a dictionary."""
-        return {
-            "id": self.id,
-            "treatment_id": self.treatment_id,
-            "medication_id": self.medication_id,
-            "dosage": self.dosage,
-            "unit": self.unit,
-            "route": self.route,
-            "notes": self.notes,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
-        }
 
 
 def validate_treatment_items(items: Sequence[TreatmentItem]) -> None:
@@ -243,22 +216,6 @@ class Treatment:
         if items is not None:
             self.items = list(items)
         self.version += 1
-
-    def public_dict(self) -> dict[str, object]:
-        """Return public treatment fields including items as dictionaries."""
-        return {
-            "id": self.id,
-            "cattle_id": self.cattle_id,
-            "administration_date": self.administration_date.isoformat(),
-            "description": self.description,
-            "veterinarian": self.veterinarian,
-            "withdrawal_date": (self.withdrawal_date.isoformat() if self.withdrawal_date else None),
-            "actor_id": self.actor_id,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
-            "version": self.version,
-            "items": [item.public_dict() for item in self.items],
-        }
 
 
 def validate_administration_date(value: date, *, current_date: date) -> None:

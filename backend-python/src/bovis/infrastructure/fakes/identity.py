@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from bovis.application.ports import (
     LoginLimiter,
     RefreshSession,
@@ -22,27 +24,31 @@ class InMemoryUserRepository(UserRepository):
     async def get(self, user_id: int) -> User | None:
         """Return a staged or committed user by ID."""
         if user_id in self._staged:
-            return self._staged[user_id]
-        return self._committed.get(user_id)
+            return deepcopy(self._staged[user_id])
+        return deepcopy(self._committed.get(user_id))
 
     async def get_by_normalized_email(self, normalized_email: str) -> User | None:
         """Return a user by normalized email."""
-        for user in (*self._committed.values(), *self._staged.values()):
+        for user in {**self._committed, **self._staged}.values():
             if user.normalized_email == normalized_email:
-                return user
+                return deepcopy(user)
         return None
 
     async def add(self, user: User) -> None:
         """Stage a user for commit."""
-        self._staged[user.id] = user
+        self._staged[user.id] = deepcopy(user)
+
+    async def save(self, entity: User) -> None:
+        """Stage an explicit aggregate update."""
+        self._staged[entity.id] = deepcopy(entity)
 
     async def list(self) -> list[User]:
         """Return all committed and staged users."""
-        return list(self._committed.values()) + list(self._staged.values())
+        return deepcopy(list({**self._committed, **self._staged}.values()))
 
     def commit(self) -> None:
         """Move staged users to committed storage."""
-        self._committed.update(self._staged)
+        self._committed.update(deepcopy(self._staged))
         self._staged.clear()
 
     def rollback(self) -> None:
@@ -52,12 +58,12 @@ class InMemoryUserRepository(UserRepository):
     @property
     def committed(self) -> dict[int, User]:
         """Return committed users (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, User]:
         """Return staged users (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)
 
 
 class InMemoryRefreshSessionRepository(RefreshSessionRepository):
@@ -71,31 +77,35 @@ class InMemoryRefreshSessionRepository(RefreshSessionRepository):
     async def get(self, session_id: int) -> RefreshSession | None:
         """Return a staged or committed session by ID."""
         if session_id in self._staged:
-            return self._staged[session_id]
-        return self._committed.get(session_id)
+            return deepcopy(self._staged[session_id])
+        return deepcopy(self._committed.get(session_id))
 
     async def get_by_token_hash(self, token_hash: str) -> RefreshSession | None:
         """Return a session by token hash."""
-        for session in (*self._committed.values(), *self._staged.values()):
+        for session in {**self._committed, **self._staged}.values():
             if session.token_hash == token_hash:
-                return session
+                return deepcopy(session)
         return None
 
     async def add(self, session: RefreshSession) -> None:
         """Stage a session for commit."""
-        self._staged[session.id] = session
+        self._staged[session.id] = deepcopy(session)
+
+    async def save(self, entity: RefreshSession) -> None:
+        """Stage an explicit aggregate update."""
+        self._staged[entity.id] = deepcopy(entity)
 
     async def list_by_family(self, family_id: str) -> list[RefreshSession]:
         """Return all sessions in a family."""
         return [
-            session
-            for session in (*self._committed.values(), *self._staged.values())
+            deepcopy(session)
+            for session in {**self._committed, **self._staged}.values()
             if session.family_id == family_id
         ]
 
     def commit(self) -> None:
         """Move staged sessions to committed storage."""
-        self._committed.update(self._staged)
+        self._committed.update(deepcopy(self._staged))
         self._staged.clear()
 
     def rollback(self) -> None:
@@ -105,12 +115,12 @@ class InMemoryRefreshSessionRepository(RefreshSessionRepository):
     @property
     def committed(self) -> dict[int, RefreshSession]:
         """Return committed sessions (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, RefreshSession]:
         """Return staged sessions (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)
 
 
 class FakeLoginLimiter(LoginLimiter):

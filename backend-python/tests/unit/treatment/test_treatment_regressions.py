@@ -1,7 +1,6 @@
 """Regression coverage for validation, persistence intent, history, and rollback."""
 
 import json
-from copy import deepcopy
 from datetime import date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
@@ -12,6 +11,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bovis.application.context import CommandContext
+from bovis.application.snapshots import audit_snapshot
 from bovis.application.treatment import (
     CreateMedication,
     CreateTreatment,
@@ -95,7 +95,7 @@ async def harness():
         )
     )
     await treatments.add(treatment())
-    animal = Cattle.register_directly(
+    animal, event = Cattle.register_directly(
         cattle_id=100,
         cattle_number="A1",
         breed_id=1,
@@ -105,7 +105,7 @@ async def harness():
         created_at=BEFORE,
     )
     await cattle.add(animal)
-    await events.add(animal.status_events[0])
+    await events.add(event)
     await uow.commit()
     uow.committed = False
     return uow, treatments, medications, cattle, events, audit
@@ -131,20 +131,20 @@ def test_dosage_rejects_non_finite_unrepresentable_or_rounded_zero(value):
 
 def test_domain_failed_correction_does_not_partially_mutate():
     entry = treatment()
-    prior = entry.public_dict()
+    prior = audit_snapshot(entry)
     with pytest.raises(ValidationError):
         entry.update(version=1, description="Changed", items=[])
-    assert entry.public_dict() == prior
+    assert audit_snapshot(entry) == prior
 
 
 async def test_empty_replacement_rejected_without_mutation(harness):
     _, treatments, _, _, _, audit = harness
-    prior = deepcopy((await treatments.get(700)).public_dict())
+    prior = audit_snapshot(await treatments.get(700))
     with pytest.raises(ValidationError):
         await updater(harness)(
             CONTEXT, treatment_id=700, version=1, description="Changed", items=[]
         )
-    assert (await treatments.get(700)).public_dict() == prior
+    assert audit_snapshot(await treatments.get(700)) == prior
     assert not audit.staged
 
 
@@ -166,8 +166,8 @@ async def test_update_advances_timestamp_and_captures_old_items(harness):
 @pytest.mark.parametrize("command", ["update", "delete", "create", "medication"])
 async def test_audit_failure_rolls_back_all_staged_business_changes(harness, command):
     uow, treatments, medications, cattle, events, audit = harness
-    old_treatment = deepcopy((await treatments.get(700)).public_dict())
-    old_medication = deepcopy((await medications.get(5)).public_dict())
+    old_treatment = audit_snapshot(await treatments.get(700))
+    old_medication = audit_snapshot(await medications.get(5))
     original_append = audit.append
 
     async def fail_after_staging(event):
@@ -211,8 +211,8 @@ async def test_audit_failure_rolls_back_all_staged_business_changes(harness, com
     else:
         pytest.fail("Expected audit failure")
     assert uow.rolled_back and not uow.committed
-    assert (await treatments.get(700)).public_dict() == old_treatment
-    assert (await medications.get(5)).public_dict() == old_medication
+    assert audit_snapshot(await treatments.get(700)) == old_treatment
+    assert audit_snapshot(await medications.get(5)) == old_medication
     assert len(treatments.committed) == 1
     assert not audit.staged and not audit.committed
 
@@ -258,11 +258,30 @@ async def test_orm_item_replacement_uses_mapped_items():
         created_at=BEFORE,
         updated_at=BEFORE,
         version=1,
-        items=[],
+        items=[
+            ItemORM(
+                id=1,
+                treatment_id=700,
+                medication_id=5,
+                dosage=Decimal("1"),
+                unit="mL",
+                created_at=BEFORE,
+                updated_at=BEFORE,
+            )
+        ],
     )
-    await repo.replace_items(orm, [item(900)])
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = orm
+    session.execute.return_value = result
+    entity = await repo.get(700)
+    assert isinstance(entity, Treatment)
+    entity.update(version=1, items=[item(900)])
+    await repo.save(entity)
+    assert [entry.id for entry in orm.items] == [900]
     assert isinstance(orm.items[0], ItemORM)
     assert orm.items[0].dosage == Decimal("1.250")
+    assert isinstance(entity.items[0], TreatmentItem)
+    assert orm.version == 2
     session.commit.assert_not_called()
 
 
@@ -290,6 +309,7 @@ async def test_backdated_entry_allowed_for_inactive_archived_cattle(harness, sta
     animal = await cattle.get(100)
     animal.status = status
     animal.archived_at = NOW
+    await cattle.save(animal)
     await events.add(
         CattleStatusEvent(
             id=301,
@@ -322,7 +342,7 @@ async def test_backdated_entry_allowed_for_inactive_archived_cattle(harness, sta
 
 async def test_stale_correction_keeps_every_field_and_audit_unchanged(harness):
     _, treatments, _, _, _, audit = harness
-    prior = deepcopy((await treatments.get(700)).public_dict())
+    prior = audit_snapshot(await treatments.get(700))
     with pytest.raises(StaleVersionError):
         await updater(harness)(
             CONTEXT,
@@ -331,7 +351,7 @@ async def test_stale_correction_keeps_every_field_and_audit_unchanged(harness):
             description="Changed",
             items=[{"medication_id": 5, "dosage": 2, "unit": "mL"}],
         )
-    assert (await treatments.get(700)).public_dict() == prior
+    assert audit_snapshot(await treatments.get(700)) == prior
     assert not audit.staged
 
 
@@ -460,7 +480,7 @@ async def test_history_query_bounds_and_eager_loading_without_database():
 )
 async def test_invalid_second_item_rejects_entire_correction(harness, bad):
     _, treatments, _, _, _, audit = harness
-    old = deepcopy((await treatments.get(700)).public_dict())
+    old = audit_snapshot(await treatments.get(700))
     with pytest.raises(ValidationError):
         await updater(harness)(
             CONTEXT,
@@ -469,14 +489,14 @@ async def test_invalid_second_item_rejects_entire_correction(harness, bad):
             description="Must not change",
             items=[{"medication_id": 5, "dosage": 1, "unit": "mL"}, bad],
         )
-    assert (await treatments.get(700)).public_dict() == old
+    assert audit_snapshot(await treatments.get(700)) == old
     assert not audit.staged
 
 
 @pytest.mark.parametrize("target", [date(2026, 1, 16), date(2026, 1, 9)])
 async def test_invalid_correction_date_preserves_every_field(harness, target):
     _, treatments, _, _, _, audit = harness
-    old = deepcopy((await treatments.get(700)).public_dict())
+    old = audit_snapshot(await treatments.get(700))
     with pytest.raises((ValidationError, LifecycleDateConflictError)):
         await updater(harness)(
             CONTEXT,
@@ -485,7 +505,7 @@ async def test_invalid_correction_date_preserves_every_field(harness, target):
             administration_date=target,
             description="Must not change",
         )
-    assert (await treatments.get(700)).public_dict() == old
+    assert audit_snapshot(await treatments.get(700)) == old
     assert not audit.staged
 
 
@@ -562,7 +582,7 @@ async def test_weighing_history_is_unchanged_by_all_treatment_commands(harness):
     )
     weighings.commit()
     uow.register_repository("weighings", weighings)
-    old = (await weighings.get(111)).public_dict()
+    old = audit_snapshot(await weighings.get(111))
     await CreateTreatment(
         treatments,
         medications,
@@ -585,7 +605,7 @@ async def test_weighing_history_is_unchanged_by_all_treatment_commands(harness):
         reason="Wrong animal",
     )
     await uow.commit()
-    assert (await weighings.get(111)).public_dict() == old
+    assert audit_snapshot(await weighings.get(111)) == old
     assert len(weighings.committed) == 1
     assert not weighings.staged and not weighings.staged_deletes
 
@@ -639,10 +659,22 @@ async def test_disabled_account_cannot_authorize_treatment_commands():
 
     from bovis.api.dependencies import get_current_user
     from bovis.domain.identity import AuthenticationError
+    from bovis.infrastructure.database.models import User as UserORM
 
     token_service = MagicMock()
     token_service.decode_access_token.return_value = {"sub": "10"}
-    user = MagicMock(id=10, active=False)
+    user = UserORM(
+        id=10,
+        email="disabled@example.com",
+        normalized_email="disabled@example.com",
+        display_name="Disabled",
+        password_hash="hashed:password",
+        is_admin=False,
+        active=False,
+        version=1,
+        created_at=BEFORE,
+        updated_at=BEFORE,
+    )
     session = AsyncMock(spec=AsyncSession)
     session.get.return_value = user
     uow = MagicMock(session=session)

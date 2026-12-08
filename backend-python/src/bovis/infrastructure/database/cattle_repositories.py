@@ -6,18 +6,28 @@ independently. Commit ownership lives exclusively in the unit of work.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bovis.application.ports import (
+from bovis.application.ports import BreedRepository, CattleRepository, CattleStatusEventRepository
+from bovis.domain.cattle import (
     Breed,
-    BreedRepository,
     Cattle,
-    CattleRepository,
+    CattleOrigin,
+    CattleStatus,
     CattleStatusEvent,
-    CattleStatusEventRepository,
+    StaleVersionError,
 )
-from bovis.domain.cattle import CattleOrigin, CattleStatus
+from bovis.infrastructure.database.cattle_mappers import (
+    breed_to_domain,
+    breed_to_orm,
+    cattle_to_domain,
+    cattle_to_orm,
+    event_to_domain,
+    event_to_orm,
+)
 from bovis.infrastructure.database.models import Breed as BreedORM
 from bovis.infrastructure.database.models import Cattle as CattleORM
 from bovis.infrastructure.database.models import CattleStatusEvent as CattleStatusEventORM
@@ -32,12 +42,14 @@ class SQLAlchemyBreedRepository(BreedRepository):
 
     async def get(self, breed_id: int) -> Breed | None:
         """Return the breed with the given permanent identifier."""
-        return await self._session.get(BreedORM, breed_id)
+        row = await self._session.get(BreedORM, breed_id)
+        return breed_to_domain(row) if row is not None else None
 
     async def get_by_name(self, name: str) -> Breed | None:
         """Return the breed with the given normalized name, if any."""
         result = await self._session.execute(select(BreedORM).where(BreedORM.name == name))
-        return result.scalar_one_or_none()
+        row = result.scalar_one_or_none()
+        return breed_to_domain(row) if row is not None else None
 
     async def add(self, breed: Breed) -> None:
         """Stage a breed for insertion on the next flush/commit.
@@ -45,23 +57,12 @@ class SQLAlchemyBreedRepository(BreedRepository):
         When a domain ``Breed`` is supplied, it is converted to the ORM model
         before staging.
         """
-        if isinstance(breed, BreedORM):
-            self._session.add(breed)
-            return
-        orm_breed = BreedORM(
-            id=breed.id,
-            name=breed.name,
-            display_name=breed.display_name,
-            created_at=breed.created_at,
-            updated_at=breed.updated_at,
-            version=breed.version,
-        )
-        self._session.add(orm_breed)
+        self._session.add(breed_to_orm(breed))
 
     async def list(self) -> list[Breed]:
         """Return all breeds ordered by identifier."""
         result = await self._session.execute(select(BreedORM).order_by(BreedORM.id))
-        return list(result.scalars().all())
+        return [breed_to_domain(row) for row in result.scalars().all()]
 
     async def delete(self, breed_id: int) -> None:
         """Mark a breed row for deletion on the next flush/commit."""
@@ -76,9 +77,33 @@ class SQLAlchemyCattleRepository(CattleRepository):
     def __init__(self, session: AsyncSession) -> None:
         """Initialize with the shared async session."""
         self._session = session
+        self._loaded: dict[int, tuple[Cattle, CattleORM, int]] = {}
+
+    def _domain(self, row: CattleORM) -> Cattle:
+        entity = cattle_to_domain(row)
+        self._loaded[id(entity)] = (entity, row, row.version)
+        return entity
+
+    async def lock_cattle(self, cattle_ids: Sequence[int]) -> list[Cattle]:
+        result = await self._session.execute(cattle_lock_query(cattle_ids))
+        return [self._domain(row) for row in result.scalars().all()]
+
+    async def save(self, cattle: Cattle) -> None:
+        loaded = self._loaded.get(id(cattle))
+        row = loaded[1] if loaded else await self._session.get(CattleORM, cattle.id)
+        expected = loaded[2] if loaded else cattle.version - 1
+        if row is None or row.version != expected or cattle.version < expected:
+            raise StaleVersionError("stale version")
+        row.birth_date = cattle.birth_date
+        row.notes = cattle.notes
+        row.status = cattle.status
+        row.archived_at = cattle.archived_at
+        row.updated_at = cattle.updated_at
+        row.version = cattle.version
+        self._loaded[id(cattle)] = (cattle, row, cattle.version)
 
     def _base_query(self) -> Select[CattleORM]:
-        """Return the cattle select builder (status events load via selectin)."""
+        """Select current cattle state without loading independent histories."""
         return select(CattleORM)
 
     async def get(self, cattle_id: int) -> Cattle | None:
@@ -86,7 +111,8 @@ class SQLAlchemyCattleRepository(CattleRepository):
         result = await self._session.execute(
             self._base_query().where(CattleORM.id == cattle_id),
         )
-        return result.scalar_one_or_none()
+        row = result.scalar_one_or_none()
+        return self._domain(row) if row is not None else None
 
     async def get_by_number_and_operational(self, cattle_number: str) -> Cattle | None:
         """Return the unarchived on-farm cattle with the given number, if any."""
@@ -106,7 +132,7 @@ class SQLAlchemyCattleRepository(CattleRepository):
         result = await self._session.execute(
             self.operational_number_query(cattle_number),
         )
-        return list(result.scalars().all())
+        return [self._domain(row) for row in result.scalars().all()]
 
     async def add(self, cattle: Cattle) -> None:
         """Stage a cattle record for insertion on the next flush/commit.
@@ -115,29 +141,14 @@ class SQLAlchemyCattleRepository(CattleRepository):
         before staging. Initial status events are staged separately through the
         status-event repository.
         """
-        if isinstance(cattle, CattleORM):
-            self._session.add(cattle)
-            return
-        orm_cattle = CattleORM(
-            id=cattle.id,
-            cattle_number=cattle.cattle_number,
-            breed_id=cattle.breed_id,
-            origin=cattle.origin,
-            registration_date=cattle.registration_date,
-            birth_date=cattle.birth_date,
-            status=cattle.status,
-            notes=cattle.notes,
-            archived_at=cattle.archived_at,
-            created_at=cattle.created_at,
-            updated_at=cattle.updated_at,
-            version=cattle.version,
-        )
-        self._session.add(orm_cattle)
+        row = cattle_to_orm(cattle)
+        self._session.add(row)
+        self._loaded[id(cattle)] = (cattle, row, cattle.version)
 
     async def list_all(self) -> list[Cattle]:
         """Return all cattle ordered by identifier."""
         result = await self._session.execute(self._base_query().order_by(CattleORM.id))
-        return list(result.scalars().all())
+        return [self._domain(row) for row in result.scalars().all()]
 
     async def search(
         self,
@@ -157,7 +168,7 @@ class SQLAlchemyCattleRepository(CattleRepository):
             archived=archived,
         )
         result = await self._session.execute(query)
-        return list(result.scalars().all())
+        return [self._domain(row) for row in result.scalars().all()]
 
     def _search_query(
         self,
@@ -201,18 +212,12 @@ class SQLAlchemyCattleStatusEventRepository(CattleStatusEventRepository):
 
     async def get(self, event_id: int) -> CattleStatusEvent | None:
         """Return the event with the given permanent identifier."""
-        return await self._session.get(CattleStatusEventORM, event_id)
+        row = await self._session.get(CattleStatusEventORM, event_id)
+        return event_to_domain(row) if row is not None else None
 
     async def add(self, event: CattleStatusEvent) -> None:
-        """Stage a status event for insertion on the next flush/commit.
-
-        When a domain ``CattleStatusEvent`` is supplied, it is converted to the
-        ORM model before staging. ORM events that already belong to a tracked
-        cattle relationship are left in place.
-        """
-        if isinstance(event, CattleStatusEventORM):
-            return
-        self._session.add(_to_orm_event(event))
+        """Map and stage an independent append-only lifecycle event."""
+        self._session.add(event_to_orm(event))
 
     async def list_by_cattle(self, cattle_id: int) -> list[CattleStatusEvent]:
         """Return all events for a cattle ordered by effective date then ID."""
@@ -221,23 +226,17 @@ class SQLAlchemyCattleStatusEventRepository(CattleStatusEventRepository):
             .where(CattleStatusEventORM.cattle_id == cattle_id)
             .order_by(CattleStatusEventORM.effective_date, CattleStatusEventORM.id),
         )
-        return list(result.scalars().all())
+        return [event_to_domain(row) for row in result.scalars().all()]
 
 
-def _to_orm_event(event: CattleStatusEvent) -> CattleStatusEventORM:
-    """Convert a domain status event to the ORM model."""
-    if isinstance(event, CattleStatusEventORM):
-        return event
-    return CattleStatusEventORM(
-        id=event.id,
-        cattle_id=event.cattle_id,
-        previous_status=event.previous_status,
-        new_status=event.new_status,
-        effective_date=event.effective_date,
-        reason=event.reason,
-        actor_id=event.actor_id,
-        related_transaction_id=event.related_transaction_id,
-        created_at=event.created_at,
+def cattle_lock_query(cattle_ids: Sequence[int]) -> Select[CattleORM]:
+    """Lock in stable identifier order and refresh previously loaded state."""
+    return (
+        select(CattleORM)
+        .where(CattleORM.id.in_(sorted(set(cattle_ids))))
+        .order_by(CattleORM.id)
+        .with_for_update(of=CattleORM)
+        .execution_options(populate_existing=True)
     )
 
 

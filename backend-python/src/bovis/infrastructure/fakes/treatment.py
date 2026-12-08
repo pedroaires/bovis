@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from copy import deepcopy
 
 from bovis.application.ports import Medication, MedicationRepository, Treatment, TreatmentRepository
-from bovis.domain.treatment import TreatmentItem as DomainTreatmentItem
 from bovis.domain.treatment import normalize_medication_name
 
 
@@ -21,11 +19,8 @@ class InMemoryMedicationRepository(MedicationRepository):
     async def get(self, medication_id: int) -> Medication | None:
         """Return a staged or committed medication by ID."""
         if medication_id in self._staged:
-            return self._staged[medication_id]
-        if medication_id in self._committed:
-            self._staged[medication_id] = deepcopy(self._committed[medication_id])
-            return self._staged[medication_id]
-        return None
+            return deepcopy(self._staged[medication_id])
+        return deepcopy(self._committed.get(medication_id))
 
     async def get_by_name(self, name: str) -> Medication | None:
         """Return a medication by normalized name."""
@@ -37,12 +32,16 @@ class InMemoryMedicationRepository(MedicationRepository):
 
     async def add(self, medication: Medication) -> None:
         """Stage a medication for commit."""
-        self._staged[medication.id] = medication
+        self._staged[medication.id] = deepcopy(medication)
+
+    async def save(self, entity: Medication) -> None:
+        """Stage an explicit aggregate update."""
+        self._staged[entity.id] = deepcopy(entity)
 
     async def list(self) -> list[Medication]:
         """Return all committed and staged medications ordered by ID."""
         return sorted(
-            {**self._committed, **self._staged}.values(),
+            deepcopy(list({**self._committed, **self._staged}.values())),
             key=lambda m: m.id,
         )
 
@@ -58,12 +57,12 @@ class InMemoryMedicationRepository(MedicationRepository):
     @property
     def committed(self) -> dict[int, Medication]:
         """Return committed medications (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, Medication]:
         """Return staged medications (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)
 
 
 class InMemoryTreatmentRepository(TreatmentRepository):
@@ -78,7 +77,7 @@ class InMemoryTreatmentRepository(TreatmentRepository):
     def _visible(self) -> list[Treatment]:
         """Return committed and staged treatments excluding staged deletes."""
         return [
-            treatment
+            deepcopy(treatment)
             for treatment in {**self._committed, **self._staged}.values()
             if treatment.id not in self._staged_deletes
         ]
@@ -88,25 +87,20 @@ class InMemoryTreatmentRepository(TreatmentRepository):
         if treatment_id in self._staged_deletes:
             return None
         if treatment_id in self._staged:
-            return self._staged[treatment_id]
-        if treatment_id in self._committed:
-            self._staged[treatment_id] = deepcopy(self._committed[treatment_id])
-            return self._staged[treatment_id]
-        return None
+            return deepcopy(self._staged[treatment_id])
+        return deepcopy(self._committed.get(treatment_id))
 
     async def add(self, treatment: Treatment) -> None:
         """Stage a treatment (with items) for commit."""
-        self._staged[treatment.id] = treatment
+        self._staged[treatment.id] = deepcopy(treatment)
+
+    async def save(self, entity: Treatment) -> None:
+        """Stage the complete aggregate, including replacement items."""
+        self._staged[entity.id] = deepcopy(entity)
 
     async def delete(self, treatment_id: int) -> None:
         """Stage a treatment for deletion on commit."""
         self._staged_deletes.add(treatment_id)
-
-    async def replace_items(
-        self, treatment: Treatment, items: Sequence[DomainTreatmentItem]
-    ) -> None:
-        """Stage a full item replacement without touching committed storage."""
-        treatment.items = list(items)
 
     async def list_by_cattle(
         self, cattle_id: int, *, offset: int = 0, limit: int = 200
@@ -137,12 +131,12 @@ class InMemoryTreatmentRepository(TreatmentRepository):
     @property
     def committed(self) -> dict[int, Treatment]:
         """Return committed treatments (read-only for assertions)."""
-        return self._committed.copy()
+        return deepcopy(self._committed)
 
     @property
     def staged(self) -> dict[int, Treatment]:
         """Return staged treatments (read-only for assertions)."""
-        return self._staged.copy()
+        return deepcopy(self._staged)
 
     @property
     def staged_deletes(self) -> set[int]:

@@ -7,7 +7,7 @@ imports.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 
@@ -118,17 +118,6 @@ class Breed:
             self.display_name = display_name.strip()
         self.version += 1
 
-    def public_dict(self) -> dict[str, object]:
-        """Return public breed fields as a dictionary."""
-        return {
-            "id": self.id,
-            "name": self.name,
-            "display_name": self.display_name,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
-            "version": self.version,
-        }
-
 
 @dataclass
 class CattleStatusEvent:
@@ -157,20 +146,6 @@ class CattleStatusEvent:
         if self.reason is not None and not self.reason.strip():
             raise ValidationError("reason cannot be empty when provided")
 
-    def to_dict(self) -> dict[str, object]:
-        """Return the event as a plain dictionary."""
-        return {
-            "id": self.id,
-            "cattle_id": self.cattle_id,
-            "previous_status": self.previous_status.value if self.previous_status else None,
-            "new_status": self.new_status.value,
-            "effective_date": self.effective_date.isoformat(),
-            "reason": self.reason,
-            "actor_id": self.actor_id,
-            "related_transaction_id": self.related_transaction_id,
-            "created_at": self.created_at.isoformat(),
-        }
-
 
 @dataclass
 class Cattle:
@@ -188,7 +163,6 @@ class Cattle:
     birth_date: date | None = None
     notes: str | None = None
     archived_at: datetime | None = None
-    status_events: list[CattleStatusEvent] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Validate invariants after construction."""
@@ -218,8 +192,8 @@ class Cattle:
         birth_date: date | None = None,
         event_id: int,
         created_at: datetime,
-    ) -> Cattle:
-        """Create new on-farm cattle from a direct registration."""
+    ) -> tuple[Cattle, CattleStatusEvent]:
+        """Create on-farm cattle and its separately persisted registration event."""
         cattle_number = cattle_number.strip()
         if not cattle_number:
             raise ValidationError("cattle number is required")
@@ -235,7 +209,7 @@ class Cattle:
             actor_id=actor_id,
             created_at=created_at,
         )
-        return cls(
+        cattle = cls(
             id=cattle_id,
             cattle_number=cattle_number,
             breed_id=breed_id,
@@ -247,8 +221,8 @@ class Cattle:
             created_at=created_at,
             updated_at=created_at,
             version=1,
-            status_events=[event],
         )
+        return cattle, event
 
     def is_operational(self) -> bool:
         """Return True when the record owns its operational number."""
@@ -282,7 +256,7 @@ class Cattle:
         actor_id: int,
         event_id: int,
     ) -> CattleStatusEvent:
-        """Mark cattle as dead and append a status event."""
+        """Mark cattle as dead and return its separately persisted status event."""
         if self.status != CattleStatus.ON_FARM:
             raise InvalidLifecycleTransitionError("only on-farm cattle can be marked dead")
         if not reason or not reason.strip():
@@ -298,30 +272,36 @@ class Cattle:
             created_at=self.updated_at,
         )
         self.status = CattleStatus.DEAD
-        self.status_events.append(event)
         self.version += 1
         return event
+
+    def sell(self, *, updated_at: datetime) -> None:
+        """Sell on-farm cattle."""
+        if self.status != CattleStatus.ON_FARM:
+            raise InvalidLifecycleTransitionError("only on-farm cattle can be sold")
+        self.status = CattleStatus.SOLD
+        self.version += 1
+        self.updated_at = updated_at
+
+    def restore_after_sale(self, *, updated_at: datetime) -> None:
+        """Restore sold cattle when its sale is reversed."""
+        if self.status != CattleStatus.SOLD:
+            raise InvalidLifecycleTransitionError("only sold cattle can be restored")
+        self.status = CattleStatus.ON_FARM
+        self.version += 1
+        self.updated_at = updated_at
+
+    def remove_after_purchase(self, *, updated_at: datetime) -> None:
+        """Remove on-farm cattle when its purchase is reversed."""
+        if self.status != CattleStatus.ON_FARM:
+            raise InvalidLifecycleTransitionError("only on-farm cattle can be removed")
+        self.status = CattleStatus.REMOVED
+        self.version += 1
+        self.updated_at = updated_at
 
     def archive(self, *, archived_at: datetime) -> None:
         """Archive the cattle record without changing lifecycle status."""
         self.archived_at = archived_at
-
-    def public_dict(self) -> dict[str, object]:
-        """Return public cattle fields as a dictionary."""
-        return {
-            "cattle_id": self.id,
-            "cattle_number": self.cattle_number,
-            "breed_id": self.breed_id,
-            "origin": self.origin.value,
-            "registration_date": self.registration_date.isoformat(),
-            "birth_date": self.birth_date.isoformat() if self.birth_date else None,
-            "status": self.status.value,
-            "notes": self.notes,
-            "archived_at": self.archived_at.isoformat() if self.archived_at else None,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
-            "version": self.version,
-        }
 
 
 __all__ = [

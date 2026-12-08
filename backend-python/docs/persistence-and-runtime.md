@@ -87,6 +87,18 @@ Until then, development data is disposable and model changes require reset.
 
 ## Persistence adapters
 
+Entity repositories return plain domain dataclasses, not tracked SQLAlchemy rows.
+Changing an entity does not persist it implicitly: a mutating use case calls
+`save(entity)` on its repository before the unit of work exits. The adapter keeps
+the loaded row and original version baseline so SQLAlchemy can detect stale
+updates when flushing. Version changes remain owned by the domain operation,
+not by the mapper. Date corrections and treatment-item replacements are copied
+explicitly during save.
+
+Lifecycle events are staged independently. Cattle row locks are requested through
+the cattle repository; transaction posting and reversal then use domain cattle
+transitions and explicit saves in the same unit of work.
+
 - `SQLAlchemyAuditStore` appends domain `AuditEvent` values to the
   `audit_events` table without committing the session.
 - `SQLAlchemyIdempotencyStore` stores and retrieves idempotency records within

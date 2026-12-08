@@ -37,7 +37,6 @@ from bovis.application.identity import (
     UpdateUser,
 )
 from bovis.application.ports import Clock, TokenService
-from bovis.application.ports import User as UserEntity
 from bovis.application.queries import PagedQueries
 from bovis.application.transaction import TransactionCommands, TransactionQueries
 from bovis.application.treatment import (
@@ -69,6 +68,7 @@ from bovis.application.weighing import (
 from bovis.config import Settings
 from bovis.domain.errors import DomainError
 from bovis.domain.identity import AuthenticationError, AuthorizationError
+from bovis.domain.identity import User as UserEntity
 from bovis.infrastructure.adapters.audit import SQLAlchemyAuditStore
 from bovis.infrastructure.adapters.clock import SystemClock
 from bovis.infrastructure.adapters.identifier import RandomIdentifier

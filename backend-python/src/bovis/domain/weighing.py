@@ -117,20 +117,6 @@ class Weighing:
             self.description = description if description.strip() else None
         self.version += 1
 
-    def public_dict(self) -> dict[str, object]:
-        """Return public weighing fields as a dictionary."""
-        return {
-            "id": self.id,
-            "cattle_id": self.cattle_id,
-            "weight": self.weight,
-            "recorded_date": self.recorded_date.isoformat(),
-            "description": self.description,
-            "actor_id": self.actor_id,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
-            "version": self.version,
-        }
-
 
 def calculate_gmd(
     *,

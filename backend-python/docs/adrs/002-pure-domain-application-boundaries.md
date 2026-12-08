@@ -19,6 +19,24 @@ signing, and idempotency storage. Infrastructure adapters implement those
 ports. FastAPI routers translate HTTP schemas to application commands and
 query objects but contain no business rules and no direct session access.
 
+Domain dataclasses are the concrete business entities at these boundaries;
+there is no parallel entity protocol that SQLAlchemy rows also implement.
+Repository adapters convert rows to entities on reads and copy explicitly saved
+entity changes back to tracked rows on writes. Mutating use cases must call
+`save` rather than depend on SQLAlchemy dirty tracking of objects returned by
+repositories. The unit of work still owns the transaction and final commit.
+
+SQLAlchemy models contain mappings, constraints, and relationships only. Their
+methods do not duplicate domain behavior. Cattle transitions return separate
+append-only lifecycle events; loading an animal does not load its entire history.
+Sale and reversal lock cattle through the cattle repository in the same business
+transaction, apply domain transitions, and explicitly save the changed entities.
+
+Audit snapshots belong to the application boundary and public response
+serialization belongs to API presenters. Neither is an entity method, and
+credential fields are excluded explicitly rather than relying on generic
+dataclass serialization.
+
 ## Consequences
 
 - Unit tests can replace every infrastructure boundary with deterministic

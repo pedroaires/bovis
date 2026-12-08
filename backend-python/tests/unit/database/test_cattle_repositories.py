@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bovis.domain.cattle import CattleOrigin, CattleStatus
+from bovis.domain.cattle import Breed, CattleOrigin, CattleStatus
 from bovis.infrastructure.database.cattle_repositories import (
     SQLAlchemyBreedRepository,
     SQLAlchemyCattleRepository,
@@ -37,7 +37,7 @@ class TestSQLAlchemyBreedRepository:
     async def test_add_stages_orm_breed(self) -> None:
         session = AsyncMock(spec=AsyncSession)
         repo = SQLAlchemyBreedRepository(session)
-        breed = BreedORM(
+        breed = Breed(
             id=1,
             name="nelore",
             display_name="Nelore",
@@ -45,7 +45,10 @@ class TestSQLAlchemyBreedRepository:
             updated_at=datetime(2026, 1, 15),
         )
         await repo.add(breed)
-        session.add.assert_called_once_with(breed)
+        session.add.assert_called_once()
+        staged = session.add.call_args.args[0]
+        assert isinstance(staged, BreedORM) and staged is not breed
+        assert staged.id == breed.id and staged.display_name == breed.display_name
         session.commit.assert_not_called()
 
     async def test_delete_stages_row_deletion(self) -> None:

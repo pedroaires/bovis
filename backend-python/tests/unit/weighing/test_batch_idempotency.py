@@ -1,4 +1,5 @@
-from types import SimpleNamespace
+from datetime import date, datetime
+from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import pytest
@@ -6,11 +7,26 @@ import pytest
 from bovis.application.context import CommandContext
 from bovis.application.weighing import IdempotentWeighingBatch
 from bovis.domain.transaction import TransactionConflictError
+from bovis.domain.weighing import Weighing
 from bovis.infrastructure.fakes.transaction import TransactionIdempotencyStore
 
 
 async def test_batch_replays_without_creating_more_measurements_and_is_scoped():
-    create = AsyncMock(return_value=[SimpleNamespace(public_dict=lambda: {"id": 1})])
+    now = datetime(2026, 1, 1)
+    create = AsyncMock(
+        return_value=[
+            Weighing(
+                id=1,
+                cattle_id=1,
+                weight=Decimal("300"),
+                recorded_date=date(2026, 1, 1),
+                actor_id=1,
+                created_at=now,
+                updated_at=now,
+                version=1,
+            )
+        ]
+    )
     store = TransactionIdempotencyStore()
     handler = IdempotentWeighingBatch(create, store)
     context = CommandContext(1, "r")

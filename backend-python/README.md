@@ -43,9 +43,15 @@ src/bovis
 ```
 
 Dependency direction is inward: `api` -> `application` -> `domain`, and
-`infrastructure` implements application ports. The static architecture check
-rejects FastAPI/SQLAlchemy imports in `domain` and FastAPI imports in
-`application`.
+`infrastructure` implements application ports. Application use cases work with
+domain entities, never SQLAlchemy rows. Repositories map both reads and writes;
+mutating use cases explicitly save changes before the unit of work commits.
+ORM classes contain storage mappings only, not a second implementation of
+business behavior. Lifecycle history is stored separately as append-only events.
+
+API presenters own response serialization; audit snapshots are a separate
+application representation. The static architecture check rejects framework
+and infrastructure imports in the business layers.
 
 ## Configuration
 

@@ -7,7 +7,7 @@ enforce identity invariants without any infrastructure or framework imports.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from datetime import datetime
 
 from bovis.domain.errors import DomainError, ValidationError
@@ -92,8 +92,9 @@ class User:
     is_admin: bool = False
     active: bool = True
     version: int = 1
+    restored: InitVar[bool] = False
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, restored: bool) -> None:
         """Validate invariants after construction."""
         if self.id < 1:
             raise ValidationError("user id must be positive")
@@ -101,7 +102,9 @@ class User:
             raise ValidationError("email is required")
         if not self.normalized_email:
             raise ValidationError("normalized email is required")
-        if not self.display_name or not self.display_name.strip():
+        # Creation requires a name, but historical metadata edits could clear it.
+        # Restoring such accounts must not invalidate their authentication.
+        if not restored and (not self.display_name or not self.display_name.strip()):
             raise ValidationError("display name is required")
         if not self.password_hash:
             raise ValidationError("password hash is required")
@@ -121,8 +124,6 @@ class User:
     def update(self, *, display_name: str | None = None, is_admin: bool | None = None) -> None:
         """Update mutable account metadata."""
         if display_name is not None:
-            if not display_name.strip():
-                raise ValidationError("display name cannot be empty")
             self.display_name = display_name.strip()
         if is_admin is not None:
             self.is_admin = is_admin
@@ -131,17 +132,6 @@ class User:
     def can_login(self) -> bool:
         """Return True when the account is allowed to authenticate."""
         return self.active
-
-    def public_dict(self) -> dict[str, object]:
-        """Return public account fields as a dictionary."""
-        return {
-            "id": self.id,
-            "email": self.email,
-            "display_name": self.display_name,
-            "is_admin": self.is_admin,
-            "active": self.active,
-            "version": self.version,
-        }
 
 
 @dataclass

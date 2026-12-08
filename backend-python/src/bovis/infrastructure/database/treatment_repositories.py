@@ -1,166 +1,134 @@
-"""SQLAlchemy-backed medication and treatment repositories.
-
-Repositories stage changes through the shared async session and never commit
-independently. Treatment history queries use deterministic reverse-
-chronological ordering without database integration tests in this change.
-"""
-
-from __future__ import annotations
-
-from collections.abc import Sequence
-from typing import cast
+"""Medication and treatment persistence; repositories never commit."""
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from bovis.application.ports import Medication, MedicationRepository, Treatment, TreatmentRepository
-from bovis.domain.treatment import TreatmentItem as DomainTreatmentItem
-from bovis.domain.treatment import normalize_medication_name
+from bovis.application.ports import MedicationRepository, TreatmentRepository
+from bovis.domain.cattle import StaleVersionError
+from bovis.domain.treatment import Medication, Treatment, normalize_medication_name
 from bovis.infrastructure.database.models import Medication as MedicationORM
 from bovis.infrastructure.database.models import Treatment as TreatmentORM
-from bovis.infrastructure.database.models import TreatmentItem as TreatmentItemORM
+from bovis.infrastructure.database.treatment_mappers import (
+    medication_to_domain,
+    medication_to_orm,
+    sync_items,
+    treatment_to_domain,
+    treatment_to_orm,
+)
 
 
 class SQLAlchemyMedicationRepository(MedicationRepository):
-    """SQLAlchemy implementation of the medication repository port."""
-
     def __init__(self, session: AsyncSession) -> None:
-        """Initialize with the shared async session."""
         self._session = session
+        self._loaded: dict[int, tuple[Medication, MedicationORM, int]] = {}
+
+    def _domain(self, row: MedicationORM) -> Medication:
+        entity = medication_to_domain(row)
+        self._loaded[id(entity)] = (entity, row, row.version)
+        return entity
 
     async def get(self, medication_id: int) -> Medication | None:
-        """Return the medication with the given permanent identifier."""
-        return await self._session.get(MedicationORM, medication_id)
+        row = await self._session.get(MedicationORM, medication_id)
+        return self._domain(row) if row is not None else None
 
     async def get_by_name(self, name: str) -> Medication | None:
-        """Return the medication with the given normalized name, if any."""
         result = await self._session.execute(
             select(MedicationORM).where(MedicationORM.name == normalize_medication_name(name)),
         )
-        return result.scalar_one_or_none()
+        row = result.scalar_one_or_none()
+        return self._domain(row) if row is not None else None
 
     async def add(self, medication: Medication) -> None:
-        """Stage a medication for insertion on the next flush/commit.
+        row = medication_to_orm(medication)
+        self._session.add(row)
+        self._loaded[id(medication)] = (medication, row, medication.version)
 
-        When a domain ``Medication`` is supplied, it is converted to the ORM
-        model before staging.
-        """
-        if isinstance(medication, MedicationORM):
-            self._session.add(medication)
-            return
-        orm_medication = MedicationORM(
-            id=medication.id,
-            name=medication.name,
-            display_name=medication.display_name,
-            active=medication.active,
-            notes=medication.notes,
-            created_at=medication.created_at,
-            updated_at=medication.updated_at,
-            version=medication.version,
-        )
-        self._session.add(orm_medication)
+    async def save(self, medication: Medication) -> None:
+        loaded = self._loaded.get(id(medication))
+        row = loaded[1] if loaded else await self._session.get(MedicationORM, medication.id)
+        expected = loaded[2] if loaded else medication.version - 1
+        if row is None or row.version != expected or medication.version < expected:
+            raise StaleVersionError("stale version")
+        row.display_name = medication.display_name
+        row.active = medication.active
+        row.notes = medication.notes
+        row.updated_at = medication.updated_at
+        row.version = medication.version
+        self._loaded[id(medication)] = (medication, row, medication.version)
 
     async def list(self) -> list[Medication]:
-        """Return all medications ordered by identifier."""
         result = await self._session.execute(select(MedicationORM).order_by(MedicationORM.id))
-        return list(result.scalars().all())
+        return [self._domain(row) for row in result.scalars().all()]
 
 
 class SQLAlchemyTreatmentRepository(TreatmentRepository):
-    """SQLAlchemy implementation of the treatment repository port."""
-
     def __init__(self, session: AsyncSession) -> None:
-        """Initialize with the shared async session."""
         self._session = session
+        self._loaded: dict[int, tuple[Treatment, TreatmentORM, int]] = {}
+
+    def _domain(self, row: TreatmentORM) -> Treatment:
+        entity = treatment_to_domain(row)
+        self._loaded[id(entity)] = (entity, row, row.version)
+        return entity
 
     async def get(self, treatment_id: int) -> Treatment | None:
-        """Return the treatment with the given permanent identifier."""
         result = await self._session.execute(
             select(TreatmentORM)
             .where(TreatmentORM.id == treatment_id)
             .options(selectinload(TreatmentORM.items))
         )
-        return result.scalar_one_or_none()
+        row = result.scalar_one_or_none()
+        return self._domain(row) if row is not None else None
 
     async def add(self, treatment: Treatment) -> None:
-        """Stage a treatment and its items for insertion on the next flush.
+        row = treatment_to_orm(treatment)
+        self._session.add(row)
+        self._loaded[id(treatment)] = (treatment, row, treatment.version)
 
-        When a domain ``Treatment`` is supplied, it is converted to the ORM
-        model together with every item before staging.
-        """
-        if isinstance(treatment, TreatmentORM):
-            self._session.add(treatment)
-            return
-        orm_treatment = TreatmentORM(
-            id=treatment.id,
-            cattle_id=treatment.cattle_id,
-            administration_date=treatment.administration_date,
-            description=treatment.description,
-            veterinarian=treatment.veterinarian,
-            withdrawal_date=treatment.withdrawal_date,
-            actor_id=treatment.actor_id,
-            created_at=treatment.created_at,
-            updated_at=treatment.updated_at,
-            version=treatment.version,
-            items=[
-                TreatmentItemORM(
-                    id=item.id,
-                    treatment_id=item.treatment_id,
-                    medication_id=item.medication_id,
-                    dosage=item.dosage,
-                    unit=item.unit,
-                    route=item.route,
-                    notes=item.notes,
-                    created_at=item.created_at,
-                    updated_at=item.updated_at,
-                )
-                for item in treatment.items
-            ],
-        )
-        self._session.add(orm_treatment)
+    async def save(self, treatment: Treatment) -> None:
+        loaded = self._loaded.get(id(treatment))
+        row: TreatmentORM | None
+        if loaded:
+            row = loaded[1]
+        else:
+            result = await self._session.execute(
+                select(TreatmentORM)
+                .where(TreatmentORM.id == treatment.id)
+                .options(selectinload(TreatmentORM.items))
+            )
+            row = result.scalar_one_or_none()
+        expected = loaded[2] if loaded else treatment.version - 1
+        if row is None or row.version != expected or treatment.version < expected:
+            raise StaleVersionError("stale version")
+        row.administration_date = treatment.administration_date
+        row.description = treatment.description
+        row.veterinarian = treatment.veterinarian
+        row.withdrawal_date = treatment.withdrawal_date
+        row.updated_at = treatment.updated_at
+        row.version = treatment.version
+        sync_items(row, treatment)
+        self._loaded[id(treatment)] = (treatment, row, treatment.version)
 
     async def delete(self, treatment_id: int) -> None:
-        """Mark a treatment row (and its items) for deletion on flush/commit."""
-        treatment = await self._session.get(TreatmentORM, treatment_id)
-        if treatment is not None:
-            await self._session.delete(treatment)
-
-    async def replace_items(
-        self, treatment: Treatment, items: Sequence[DomainTreatmentItem]
-    ) -> None:
-        """Convert validated domain items before assigning an ORM relationship."""
-        treatment.items = [
-            TreatmentItemORM(
-                id=item.id,
-                treatment_id=item.treatment_id,
-                medication_id=item.medication_id,
-                dosage=item.dosage,
-                unit=item.unit,
-                route=item.route,
-                notes=item.notes,
-                created_at=item.created_at,
-                updated_at=item.updated_at,
-            )
-            for item in items
-        ]
+        row = await self._session.get(TreatmentORM, treatment_id)
+        if row is not None:
+            await self._session.delete(row)
 
     async def list_by_cattle(
         self, cattle_id: int, *, offset: int = 0, limit: int = 200
     ) -> list[Treatment]:
-        """Return treatments for one cattle in reverse-chronological order."""
         result = await self._session.execute(
             select(TreatmentORM)
             .where(TreatmentORM.cattle_id == cattle_id)
             .options(selectinload(TreatmentORM.items))
             .order_by(TreatmentORM.administration_date.desc(), TreatmentORM.id.desc())
             .offset(offset)
-            .limit(limit),
+            .limit(limit)
         )
-        return list(cast("list[Treatment]", result.scalars().all()))
+        return [self._domain(row) for row in result.scalars().all()]
 
     async def count_by_cattle(self, cattle_id: int) -> int:
-        """Count retained records without loading treatment aggregates."""
         result = await self._session.execute(
             select(func.count())
             .select_from(TreatmentORM)
@@ -169,7 +137,4 @@ class SQLAlchemyTreatmentRepository(TreatmentRepository):
         return int(result.scalar_one())
 
 
-__all__ = [
-    "SQLAlchemyMedicationRepository",
-    "SQLAlchemyTreatmentRepository",
-]
+__all__ = ["SQLAlchemyMedicationRepository", "SQLAlchemyTreatmentRepository"]

@@ -96,7 +96,7 @@ async def measured_cattle(
     )
     await breed_repo.add(breed)
     breed_repo.commit()
-    cattle = Cattle.register_directly(
+    cattle, event = Cattle.register_directly(
         cattle_id=100,
         cattle_number="C001",
         breed_id=1,
@@ -106,7 +106,7 @@ async def measured_cattle(
         created_at=clock.now(),
     )
     await cattle_repo.add(cattle)
-    await event_repo.add(cattle.status_events[0])
+    await event_repo.add(event)
     cattle_repo.commit()
     event_repo.commit()
     return cattle

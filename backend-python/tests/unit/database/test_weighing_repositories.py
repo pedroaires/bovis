@@ -8,12 +8,14 @@ compiled SQL for deterministic ordering and configured bounds.
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bovis.infrastructure.database.models import Weighing as WeighingORM
+from bovis.infrastructure.database.weighing_mappers import weighing_to_domain
 from bovis.infrastructure.database.weighing_repositories import (
     SQLAlchemyWeighingRepository,
 )
@@ -30,7 +32,7 @@ def _orm_weighing(weighing_id: int = 1) -> WeighingORM:
     return WeighingORM(
         id=weighing_id,
         cattle_id=100,
-        weight=320.50,
+        weight=Decimal("320.50"),
         recorded_date=date(2026, 1, 10),
         actor_id=10,
         created_at=datetime(2026, 1, 10, 9, 0),
@@ -45,9 +47,12 @@ class TestSQLAlchemyWeighingRepository:
     async def test_add_stages_orm_weighing(self) -> None:
         session = AsyncMock(spec=AsyncSession)
         repo = SQLAlchemyWeighingRepository(session)
-        weighing = _orm_weighing()
+        weighing = weighing_to_domain(_orm_weighing())
         await repo.add(weighing)
-        session.add.assert_called_once_with(weighing)
+        session.add.assert_called_once()
+        staged = session.add.call_args.args[0]
+        assert isinstance(staged, WeighingORM) and staged is not weighing
+        assert weighing_to_domain(staged) == weighing
         session.commit.assert_not_called()
 
     async def test_delete_stages_row_deletion(self) -> None:

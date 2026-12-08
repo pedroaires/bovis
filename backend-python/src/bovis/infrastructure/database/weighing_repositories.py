@@ -10,14 +10,17 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bovis.application.ports import Weighing, WeighingRepository
+from bovis.application.ports import WeighingRepository
+from bovis.domain.cattle import StaleVersionError
 from bovis.domain.primitives import quantize
+from bovis.domain.weighing import Weighing
 from bovis.infrastructure.database.models import Weighing as WeighingORM
+from bovis.infrastructure.database.weighing_mappers import weighing_to_domain, weighing_to_orm
 
 
 class SQLAlchemyWeighingRepository(WeighingRepository):
@@ -26,6 +29,25 @@ class SQLAlchemyWeighingRepository(WeighingRepository):
     def __init__(self, session: AsyncSession) -> None:
         """Initialize with the shared async session."""
         self._session = session
+        self._loaded: dict[int, tuple[Weighing, WeighingORM, int]] = {}
+
+    def _domain(self, row: WeighingORM) -> Weighing:
+        entity = weighing_to_domain(row)
+        self._loaded[id(entity)] = (entity, row, row.version)
+        return entity
+
+    async def save(self, weighing: Weighing) -> None:
+        loaded = self._loaded.get(id(weighing))
+        row = loaded[1] if loaded else await self._session.get(WeighingORM, weighing.id)
+        expected = loaded[2] if loaded else weighing.version - 1
+        if row is None or row.version != expected or weighing.version < expected:
+            raise StaleVersionError("stale version")
+        row.weight = weighing.weight
+        row.recorded_date = weighing.recorded_date
+        row.description = weighing.description
+        row.updated_at = weighing.updated_at
+        row.version = weighing.version
+        self._loaded[id(weighing)] = (weighing, row, weighing.version)
 
     def grouped_summary_queries(self, *, offset: int, limit: int) -> tuple[Any, Any]:
         groups = (
@@ -60,7 +82,8 @@ class SQLAlchemyWeighingRepository(WeighingRepository):
 
     async def get(self, weighing_id: int) -> Weighing | None:
         """Return the weighing with the given permanent identifier."""
-        return await self._session.get(WeighingORM, weighing_id)
+        row = await self._session.get(WeighingORM, weighing_id)
+        return self._domain(row) if row is not None else None
 
     async def add(self, weighing: Weighing) -> None:
         """Stage a weighing for insertion on the next flush/commit.
@@ -68,21 +91,9 @@ class SQLAlchemyWeighingRepository(WeighingRepository):
         When a domain ``Weighing`` is supplied, it is converted to the ORM
         model before staging.
         """
-        if isinstance(weighing, WeighingORM):
-            self._session.add(weighing)
-            return
-        orm_weighing = WeighingORM(
-            id=weighing.id,
-            cattle_id=weighing.cattle_id,
-            weight=weighing.weight,
-            recorded_date=weighing.recorded_date,
-            description=weighing.description,
-            actor_id=weighing.actor_id,
-            created_at=weighing.created_at,
-            updated_at=weighing.updated_at,
-            version=weighing.version,
-        )
-        self._session.add(orm_weighing)
+        row = weighing_to_orm(weighing)
+        self._session.add(row)
+        self._loaded[id(weighing)] = (weighing, row, weighing.version)
 
     async def delete(self, weighing_id: int) -> None:
         """Mark a weighing row for deletion on the next flush/commit."""
@@ -97,7 +108,8 @@ class SQLAlchemyWeighingRepository(WeighingRepository):
             .where(WeighingORM.cattle_id == cattle_id)
             .where(WeighingORM.recorded_date == recorded_date),
         )
-        return result.scalar_one_or_none()
+        row = result.scalar_one_or_none()
+        return self._domain(row) if row is not None else None
 
     async def list_by_cattle(self, cattle_id: int) -> list[Weighing]:
         """Return all weighings for one cattle ordered by date and identifier."""
@@ -106,7 +118,7 @@ class SQLAlchemyWeighingRepository(WeighingRepository):
             .where(WeighingORM.cattle_id == cattle_id)
             .order_by(WeighingORM.recorded_date, WeighingORM.id),
         )
-        return list(result.scalars().all())
+        return [self._domain(row) for row in result.scalars().all()]
 
     async def list_by_date(self, recorded_date: date) -> list[Weighing]:
         """Return all weighings on one date ordered by cattle identifier."""
@@ -115,7 +127,7 @@ class SQLAlchemyWeighingRepository(WeighingRepository):
             .where(WeighingORM.recorded_date == recorded_date)
             .order_by(WeighingORM.cattle_id),
         )
-        return list(result.scalars().all())
+        return [self._domain(row) for row in result.scalars().all()]
 
     def matrix_query(
         self,
@@ -165,12 +177,12 @@ class SQLAlchemyWeighingRepository(WeighingRepository):
         """Return weighings for the given cattle and dates in one query."""
         limit = max(len(cattle_ids) * len(dates), 1)
         result = await self._session.execute(self.matrix_query(cattle_ids, dates, limit=limit))
-        return list(cast("list[Weighing]", result.scalars().all()))
+        return [self._domain(row) for row in result.scalars().all()]
 
     async def list_latest_per_cattle(self) -> list[Weighing]:
         """Return one latest weighing per cattle using a set-based query."""
         result = await self._session.execute(self.herd_summary_query(limit=10000))
-        return list(cast("list[Weighing]", result.scalars().all()))
+        return [self._domain(row) for row in result.scalars().all()]
 
     async def list_previous_per_cattle(self) -> list[Weighing]:
         """Return one second-latest weighing per cattle using a set-based query."""
@@ -197,14 +209,14 @@ class SQLAlchemyWeighingRepository(WeighingRepository):
             )
             .order_by(WeighingORM.cattle_id),
         )
-        return list(result.scalars().all())
+        return [self._domain(row) for row in result.scalars().all()]
 
     async def list_all(self, limit: int) -> list[Weighing]:
         """Return up to ``limit`` weighings ordered by date and identifier."""
         result = await self._session.execute(
             select(WeighingORM).order_by(WeighingORM.recorded_date, WeighingORM.id).limit(limit),
         )
-        return list(result.scalars().all())
+        return [self._domain(row) for row in result.scalars().all()]
 
 
 __all__ = ["SQLAlchemyWeighingRepository"]

@@ -18,9 +18,9 @@ from bovis.domain.transaction import (
     TransactionState,
 )
 from bovis.infrastructure.database import models
+from bovis.infrastructure.database.cattle_repositories import cattle_lock_query
 from bovis.infrastructure.database.transaction_repositories import (
     SQLAlchemyTransactionRepository,
-    cattle_lock_query,
     later_history_query,
     to_domain,
     transaction_detail_query,

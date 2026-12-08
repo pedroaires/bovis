@@ -1,9 +1,14 @@
 """Self-tests for the in-memory fake test harness."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 
+from bovis.domain.cattle import Cattle
+from bovis.domain.identity import RefreshSession, User
+from bovis.domain.treatment import Medication, Treatment, TreatmentItem
+from bovis.domain.weighing import Weighing
 from bovis.infrastructure.fakes import (
     DeterministicIdentifier,
     FakeIdempotencyStore,
@@ -13,7 +18,122 @@ from bovis.infrastructure.fakes import (
     FixedClock,
     InMemoryRepository,
 )
+from bovis.infrastructure.fakes.cattle import InMemoryCattleRepository
 from bovis.infrastructure.fakes.idempotency import ConflictError
+from bovis.infrastructure.fakes.identity import (
+    InMemoryRefreshSessionRepository,
+    InMemoryUserRepository,
+)
+from bovis.infrastructure.fakes.treatment import (
+    InMemoryMedicationRepository,
+    InMemoryTreatmentRepository,
+)
+from bovis.infrastructure.fakes.weighing import InMemoryWeighingRepository
+
+
+@pytest.mark.parametrize(
+    "kind", ["cattle", "weighing", "medication", "treatment", "user", "session"]
+)
+async def test_mutable_fake_aggregates_require_explicit_save(kind):
+    now = datetime(2026, 1, 15)
+    common = {"id": 1, "created_at": now, "updated_at": now}
+    if kind == "cattle":
+        entity, _ = Cattle.register_directly(
+            cattle_id=1,
+            cattle_number="A1",
+            breed_id=1,
+            registration_date=now.date(),
+            actor_id=1,
+            event_id=2,
+            created_at=now,
+        )
+        repo, field, changed = InMemoryCattleRepository(), "notes", "changed"
+    elif kind == "weighing":
+        entity = Weighing(
+            **common,
+            cattle_id=1,
+            recorded_date=now.date(),
+            weight=Decimal("300"),
+            actor_id=1,
+            version=1,
+        )
+        repo, field, changed = InMemoryWeighingRepository(), "description", "changed"
+    elif kind == "medication":
+        entity = Medication(**common, name="medicine", display_name="Medicine")
+        repo, field, changed = InMemoryMedicationRepository(), "notes", "changed"
+    elif kind == "treatment":
+        item = TreatmentItem(
+            **common, treatment_id=1, medication_id=1, dosage=Decimal("1"), unit="mL"
+        )
+        entity = Treatment(
+            **common,
+            cattle_id=1,
+            administration_date=now.date(),
+            description="Original",
+            actor_id=1,
+            version=1,
+            items=[item],
+        )
+        repo, field, changed = InMemoryTreatmentRepository(), "description", "changed"
+    elif kind == "user":
+        entity = User(
+            **common,
+            email="a@example.com",
+            normalized_email="a@example.com",
+            display_name="Original",
+            password_hash="hashed",
+            is_admin=False,
+        )
+        repo, field, changed = InMemoryUserRepository(), "display_name", "changed"
+    else:
+        entity = RefreshSession(
+            id=1,
+            user_id=1,
+            token_hash="hash",
+            family_id="family",
+            created_at=now,
+            expires_at=now + timedelta(days=1),
+        )
+        repo, field, changed = InMemoryRefreshSessionRepository(), "revoked", True
+    original = getattr(entity, field)
+    await repo.add(entity)
+    repo.commit()
+    loaded = await repo.get(1)
+    setattr(loaded, field, changed)
+    assert getattr(await repo.get(1), field) == original
+    assert not repo.staged
+    await repo.save(loaded)
+    setattr(loaded, field, original)
+    assert getattr(await repo.get(1), field) == changed
+    assert getattr(repo.committed[1], field) == original
+    repo.rollback()
+    assert getattr(await repo.get(1), field) == original
+    setattr(loaded, field, changed)
+    await repo.save(loaded)
+    repo.commit()
+    assert getattr(await repo.get(1), field) == changed
+
+
+async def test_cattle_fake_locks_sorted_unique_ids_and_returns_domain_entities():
+    repo = InMemoryCattleRepository()
+    now = datetime(2026, 1, 15)
+    for cattle_id in (3, 1):
+        cattle, _ = Cattle.register_directly(
+            cattle_id=cattle_id,
+            cattle_number=str(cattle_id),
+            breed_id=1,
+            registration_date=now.date(),
+            actor_id=1,
+            event_id=10 + cattle_id,
+            created_at=now,
+        )
+        await repo.add(cattle)
+    locked = await repo.lock_cattle([3, 1, 3, 2])
+    assert repo.lock_requests == [1, 2, 3]
+    assert [c.id for c in locked] == [1, 3]
+    assert all(type(c) is Cattle for c in locked)
+    locked[0].notes = "not saved"
+    assert (await repo.get(1)).notes is None
 
 
 class TestInMemoryRepository:

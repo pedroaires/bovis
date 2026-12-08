@@ -23,6 +23,7 @@ from bovis.application.ports import (
 from bovis.application.ports import (
     User as UserEntity,
 )
+from bovis.application.snapshots import audit_snapshot
 from bovis.domain.errors import ValidationError
 from bovis.domain.identity import (
     AuthenticationError,
@@ -171,7 +172,7 @@ class AuthenticateUser:
         return {
             "access_token": access_token,
             "refresh_token": refresh_token,
-            "user": user.public_dict(),
+            "user": audit_snapshot(user),
         }
 
 
@@ -209,6 +210,7 @@ class RefreshAccessToken:
         for session in sessions:
             if not session.revoked:
                 session.revoke()
+                await self._refresh_sessions.save(session)
 
     async def execute(self, refresh_token: str) -> dict[str, object] | RefreshRejection:
         """Production boundary: reuse is a committed security outcome, not rollback."""
@@ -237,6 +239,7 @@ class RefreshAccessToken:
             raise AuthenticationError("invalid refresh token")
 
         session.revoke(rotated_at=now)
+        await self._refresh_sessions.save(session)
 
         new_refresh_token = self._token_service.create_refresh_token()
         new_session = RefreshSession(
@@ -253,7 +256,7 @@ class RefreshAccessToken:
         return {
             "access_token": access_token,
             "refresh_token": new_refresh_token,
-            "user": user.public_dict(),
+            "user": audit_snapshot(user),
         }
 
 
@@ -280,6 +283,7 @@ class Logout:
         now = self._clock.now()
         if not session.is_expired(now):
             session.revoke(rotated_at=now)
+            await self._refresh_sessions.save(session)
 
 
 class GetCurrentUser:
@@ -294,7 +298,7 @@ class GetCurrentUser:
         user = await self._users.get(user_id)
         if user is None:
             raise UserNotFoundError("user not found")
-        return user.public_dict()
+        return audit_snapshot(user)
 
 
 class ListUsers:
@@ -308,7 +312,7 @@ class ListUsers:
         """Return all users after validating admin rights."""
         await _require_admin(context, self._users)
         users = await self._users.list()
-        return [user.public_dict() for user in users]
+        return [audit_snapshot(user) for user in users]
 
 
 class UpdateUser:
@@ -342,6 +346,7 @@ class UpdateUser:
         elif active is False:
             user.disable()
         user.update(display_name=display_name, is_admin=is_admin)
+        await self._users.save(user)
         return user
 
 

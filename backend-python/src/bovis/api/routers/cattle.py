@@ -34,6 +34,7 @@ from ..dependencies import (
     get_register_cattle_handler,
     get_update_cattle_metadata_handler,
 )
+from ..presenters import present
 from ..schemas.cattle import (
     BreedCreateRequest,
     BreedResponse,
@@ -70,7 +71,7 @@ async def create_breed(
     """Create an explicit breed catalog entry."""
     try:
         breed = await handler(context, name=request.name, display_name=request.display_name)
-        return breed.public_dict()
+        return present(breed)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -130,7 +131,7 @@ async def register_cattle(
             birth_date=request.birth_date,
             confirm_duplicate_numbers=request.confirm_duplicate_numbers,
         )
-        return cattle.public_dict()
+        return present(cattle)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -185,7 +186,7 @@ async def update_cattle_metadata(
             notes=request.notes,
             birth_date=request.birth_date,
         )
-        return cattle.public_dict()
+        return present(cattle)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -205,7 +206,7 @@ async def mark_cattle_dead(
             effective_date=request.effective_date,
             reason=request.reason,
         )
-        return cattle.public_dict()
+        return present(cattle)
     except DomainError as exc:
         _handle_domain_error(exc)
 
@@ -219,7 +220,7 @@ async def archive_cattle(
     """Archive retained cattle without changing its lifecycle status."""
     try:
         cattle = await handler(context, cattle_id=cattle_id)
-        return cattle.public_dict()
+        return present(cattle)
     except DomainError as exc:
         _handle_domain_error(exc)
 

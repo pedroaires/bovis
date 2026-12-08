@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -90,18 +90,6 @@ class TransactionItem:
             assert commercial_weight is not None
             value = quantize_signed(commercial_weight * price)
         return cls(cattle_id, cattle_number, breed_name, commercial_weight, price, value)
-
-    def public_dict(self) -> dict[str, Any]:
-        return {
-            "cattle_id": self.cattle_id,
-            "cattle_number": self.cattle_number,
-            "breed_name": self.breed_name,
-            "commercial_weight": str(self.commercial_weight)
-            if self.commercial_weight is not None
-            else None,
-            "unit_price": str(self.unit_price),
-            "item_value": str(self.item_value),
-        }
 
 
 @dataclass(frozen=True)
@@ -202,15 +190,6 @@ class Transaction:
             version=self.version + 1,
             updated_at=updated_at,
         )
-
-    def public_dict(self) -> dict[str, Any]:
-        result = asdict(self)
-        result["items"] = [item.public_dict() for item in self.items]
-        for name in ("transaction_date", "created_at", "updated_at"):
-            result[name] = result[name].isoformat()
-        for name in ("subtotal", "adjustment", "total"):
-            result[name] = str(result[name])
-        return result
 
 
 def validate_reversal(transaction: Transaction, blockers: list[dict[str, Any]]) -> None:
