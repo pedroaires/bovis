@@ -28,12 +28,6 @@ class TestReadinessEndpoint:
 class TestAppFactoryWiring:
     """The factory wires optional engine and readiness checker."""
 
-    def test_openapi_includes_health_endpoints(self) -> None:
-        app = create_app()
-        schema = app.openapi()
-        assert "/health/live" in schema["paths"]
-        assert "/health/ready" in schema["paths"]
-
     def test_readiness_checker_override_is_applied(self) -> None:
         async def always_not_ready() -> bool:
             return False
@@ -44,6 +38,5 @@ class TestAppFactoryWiring:
     def test_engine_is_accepted_without_triggering_connection(self) -> None:
         engine = MagicMock(spec=AsyncEngine)
         app = create_app(engine=engine)
-        schema = app.openapi()
-        assert "/health/live" in schema["paths"]
+        app.openapi()
         engine.connect.assert_not_called()

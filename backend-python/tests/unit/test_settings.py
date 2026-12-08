@@ -1,35 +1,31 @@
 """Unit tests for validated environment settings."""
 
 import os
-from unittest.mock import patch
 
 import pytest
 
 from bovis.config import Environment, Settings, load_settings
 
 
+@pytest.fixture(autouse=True)
+def isolated_settings_environment(monkeypatch, tmp_path):
+    """Exercise explicit inputs/defaults, never the developer's environment or .env."""
+    for name in os.environ:
+        if name.startswith("BOVIS_"):
+            monkeypatch.delenv(name)
+    monkeypatch.chdir(tmp_path)
+
+
 class TestSettingsDefaults:
     """Default development settings load without extra configuration."""
 
-    def test_default_environment_is_development(self) -> None:
+    def test_development_defaults(self) -> None:
         settings = Settings()
         assert settings.environment == Environment.DEVELOPMENT
         assert not settings.is_production
-
-    def test_default_database_url_is_present(self) -> None:
-        settings = Settings()
         assert "asyncpg" in settings.database_url
-
-    def test_default_cors_origins_parsed(self) -> None:
-        settings = Settings()
         assert settings.cors_origin_list == ["http://localhost:3000"]
-
-    def test_default_page_limits_are_consistent(self) -> None:
-        settings = Settings()
         assert settings.default_page_size <= settings.max_page_size
-
-    def test_default_reset_is_disabled(self) -> None:
-        settings = Settings()
         assert not settings.allow_schema_reset
 
 
@@ -62,19 +58,22 @@ class TestProductionValidation:
 class TestCorsParsing:
     """CORS origins are parsed from a comma-separated string."""
 
-    def test_single_origin(self) -> None:
-        with patch.dict(os.environ, {"BOVIS_CORS_ORIGINS": "https://app.example.com"}):
-            settings = Settings()
-        assert settings.cors_origin_list == ["https://app.example.com"]
-
-    def test_multiple_origins(self) -> None:
-        origins = "https://app.example.com,https://admin.example.com"
-        with patch.dict(os.environ, {"BOVIS_CORS_ORIGINS": origins}):
-            settings = Settings()
-        assert settings.cors_origin_list == [
-            "https://app.example.com",
-            "https://admin.example.com",
-        ]
+    @pytest.mark.parametrize(
+        "origins, expected",
+        [
+            ("https://app.example.com", ["https://app.example.com"]),
+            (
+                " https://app.example.com, ,https://admin.example.com, ",
+                ["https://app.example.com", "https://admin.example.com"],
+            ),
+            (" , ", []),
+        ],
+    )
+    def test_environment_origins_are_stripped_and_empty_entries_ignored(
+        self, monkeypatch, origins, expected
+    ) -> None:
+        monkeypatch.setenv("BOVIS_CORS_ORIGINS", origins)
+        assert Settings().cors_origin_list == expected
 
 
 class TestLimitValidation:
@@ -99,10 +98,6 @@ class TestResetProtection:
     def test_reset_allowed_in_development_with_flag(self) -> None:
         settings = Settings(environment=Environment.DEVELOPMENT, allow_schema_reset=True)
         assert settings.allow_schema_reset
-
-    def test_reset_disabled_without_flag(self) -> None:
-        settings = Settings(environment=Environment.DEVELOPMENT)
-        assert not settings.allow_schema_reset
 
     def test_load_settings_returns_validated_instance(self) -> None:
         settings = load_settings()

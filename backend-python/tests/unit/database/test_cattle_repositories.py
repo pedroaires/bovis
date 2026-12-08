@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
-from sqlalchemy import func, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +18,7 @@ from bovis.infrastructure.database.cattle_repositories import (
     SQLAlchemyBreedRepository,
     SQLAlchemyCattleRepository,
     SQLAlchemyCattleStatusEventRepository,
+    cattle_lock_query,
 )
 from bovis.infrastructure.database.models import Breed as BreedORM
 from bovis.infrastructure.database.models import Cattle as CattleORM
@@ -101,7 +101,7 @@ class TestSQLAlchemyCattleSearch:
 
         statement = session.execute.await_args.args[0]
         sql = _compile(statement)
-        assert "cattle.cattle_number" in sql
+        assert "cattle.cattle_number = 'C001'" in sql
 
     async def test_search_sql_applies_status_and_origin_filters(self) -> None:
         session = AsyncMock(spec=AsyncSession)
@@ -114,8 +114,8 @@ class TestSQLAlchemyCattleSearch:
 
         statement = session.execute.await_args.args[0]
         sql = _compile(statement)
-        assert "ON_FARM" in sql
-        assert "PURCHASE" in sql
+        assert "cattle.status = 'ON_FARM'" in sql
+        assert "cattle.origin = 'PURCHASE'" in sql
 
     async def test_search_sql_applies_archival_filter(self) -> None:
         session = AsyncMock(spec=AsyncSession)
@@ -155,9 +155,14 @@ class TestSQLAlchemyCattleSearch:
         count = await repo.count_by_breed_id(7)
 
         assert count == 3
+        session.execute.assert_awaited_once()
+        result_mock.scalar_one.assert_called_once_with()
         statement = session.execute.await_args.args[0]
         sql = _compile(statement)
-        assert "count" in sql
+        assert "count(*)" in sql
+        assert "FROM cattle" in sql
+        assert "WHERE cattle.breed_id = 7" in sql
+        assert "LIMIT" not in sql and "OFFSET" not in sql
 
     async def test_batch_lookup_executes_once_and_returns_every_match(self) -> None:
         from datetime import date
@@ -166,10 +171,15 @@ class TestSQLAlchemyCattleSearch:
         result = MagicMock()
         rows = [
             CattleORM(
-                id=identifier, cattle_number=number, breed_id=1,
-                origin="DIRECT_REGISTRATION", registration_date=date(2026, 1, 1),
-                status="ON_FARM", created_at=datetime(2026, 1, 1),
-                updated_at=datetime(2026, 1, 1), version=1,
+                id=identifier,
+                cattle_number=number,
+                breed_id=1,
+                origin="DIRECT_REGISTRATION",
+                registration_date=date(2026, 1, 1),
+                status="ON_FARM",
+                created_at=datetime(2026, 1, 1),
+                updated_at=datetime(2026, 1, 1),
+                version=1,
             )
             for identifier, number in [(1, "A1"), (2, "B1"), (3, "A1")]
         ]
@@ -178,7 +188,8 @@ class TestSQLAlchemyCattleSearch:
         repo = SQLAlchemyCattleRepository(session)
         grouped = await repo.list_operational_by_numbers([" A1 ", "B1", "A1"])
         assert {number: [c.id for c in cattle] for number, cattle in grouped.items()} == {
-            "A1": [1, 3], "B1": [2]
+            "A1": [1, 3],
+            "B1": [2],
         }
         session.execute.assert_awaited_once()
         sql = _compile(session.execute.await_args.args[0])
@@ -206,29 +217,14 @@ class TestSQLAlchemyStatusEventRepository:
 
         statement = session.execute.await_args.args[0]
         sql = _compile(statement)
-        assert "cattle_status_events.cattle_id" in sql
-        assert "ORDER BY" in sql
+        assert "WHERE cattle_status_events.cattle_id = 5" in sql
+        assert "ORDER BY cattle_status_events.effective_date, cattle_status_events.id" in sql
 
 
-def _representative_metadata_counts() -> tuple[int, int]:
-    """Return cattle and breed table counts from shared metadata."""
-    from bovis.infrastructure.database.models import Base
-
-    return len(Base.metadata.tables), len([t for t in Base.metadata.tables if t == "breeds"])
-
-
-class TestMappingsCompile:
-    """Shared metadata compiles without a database connection."""
-
-    def test_cattle_tables_exist_in_metadata(self) -> None:
-        from bovis.infrastructure.database.models import Base
-
-        assert "cattle" in Base.metadata.tables
-        assert "breeds" in Base.metadata.tables
-        assert "cattle_status_events" in Base.metadata.tables
-
-    def test_representative_query_builder_compiles(self) -> None:
-        query = select(func.count()).select_from(CattleORM)
-        sql = _compile(query)
-        assert "count" in sql
-        assert _representative_metadata_counts()[0] > 0
+def test_cattle_locks_are_sorted_unique_and_refresh_existing_rows() -> None:
+    query = cattle_lock_query([3, 1, 3, 2])
+    sql = _compile(query)
+    assert "cattle.id IN (1, 2, 3)" in sql
+    assert "ORDER BY cattle.id" in sql
+    assert "FOR UPDATE OF cattle" in sql
+    assert query.get_execution_options()["populate_existing"] is True

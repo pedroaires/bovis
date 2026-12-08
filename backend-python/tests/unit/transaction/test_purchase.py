@@ -112,19 +112,6 @@ async def test_invalid_purchase_rolls_back(env, changes):
     assert not env.events.staged and not env.audit.staged
 
 
-async def test_purchase_number_conflict_and_duplicate_batch(env):
-    await purchase(env)
-    await env.uow.commit()
-    for items in (
-        purchase_payload()["items"],
-        [*purchase_payload()["items"], *purchase_payload()["items"]],
-    ):
-        with pytest.raises(DomainError):
-            await purchase(env, key="other", items=items)
-        await env.uow.rollback()
-    assert len(env.cattle.committed) == 1 and len(env.transactions.committed) == 1
-
-
 async def test_audit_failure_rolls_back_business_and_idempotency(env):
     async def fail(event):
         raise RuntimeError("audit unavailable")

@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import create_engine, inspect
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -21,10 +20,7 @@ from bovis.domain.identity import RefreshSession, User
 from bovis.domain.treatment import Medication, Treatment, TreatmentItem
 from bovis.domain.weighing import Weighing
 from bovis.infrastructure.database import models
-from bovis.infrastructure.database.cattle_repositories import (
-    SQLAlchemyCattleRepository,
-    cattle_lock_query,
-)
+from bovis.infrastructure.database.cattle_repositories import SQLAlchemyCattleRepository
 from bovis.infrastructure.database.identity_repositories import (
     SQLAlchemyRefreshSessionRepository,
     SQLAlchemyUserRepository,
@@ -356,17 +352,7 @@ async def test_refresh_session_update_and_public_projection_hide_secrets(databas
     assert "password_hash" not in rows[0] and "normalized_email" not in rows[0]
 
 
-def test_locks_are_sorted_refreshed_and_orm_has_no_business_methods():
-    query = cattle_lock_query([3, 1, 3, 2])
-    sql = str(
-        query.compile(
-            dialect=postgresql.dialect(),
-            compile_kwargs={"literal_binds": True},
-        )
-    )
-    assert "IN (1, 2, 3)" in sql and "ORDER BY cattle.id" in sql
-    assert "FOR UPDATE OF cattle" in sql
-    assert query.get_execution_options()["populate_existing"]
+def test_orm_has_no_business_methods():
     for mapper in models.Base.registry.mappers:
         assert not hasattr(mapper.class_, "public_dict")
         assert not hasattr(mapper.class_, "to_dict")

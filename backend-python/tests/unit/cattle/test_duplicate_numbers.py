@@ -60,11 +60,10 @@ async def register(handler, **kwargs):
     )
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"confirm_duplicate_numbers": False}])
-async def test_duplicate_warning_reports_all_matches_without_writes(kwargs):
+async def test_duplicate_warning_reports_all_matches_without_writes():
     handler, cattle, events, audit = await setup_registration()
     with pytest.raises(DomainError) as error:
-        await register(handler, **kwargs)
+        await register(handler)
     assert error.value.code == "DUPLICATE_CATTLE_NUMBER_CONFIRMATION_REQUIRED"
     assert error.value.errors == [
         {

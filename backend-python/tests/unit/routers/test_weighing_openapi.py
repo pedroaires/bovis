@@ -1,7 +1,7 @@
 """OpenAPI schema verification for weighing routes.
 
 These tests inspect the generated OpenAPI document without starting a server
-or a database. They verify English paths, one-per-day conflicts, pagination
+or a database. They verify one-per-day conflicts, pagination
 limits, weight units, and the absence of transaction-owned weighing fields.
 """
 
@@ -14,50 +14,6 @@ from bovis.config import Settings
 def _weighing_schema() -> dict:
     app = create_app(Settings())
     return app.openapi()
-
-
-class TestWeighingPaths:
-    """The weighing router exposes measurement and report operations."""
-
-    def test_create_and_batch_paths_exist(self) -> None:
-        schema = _weighing_schema()
-        assert "/api/v1/weighings" in schema["paths"]
-        assert "post" in schema["paths"]["/api/v1/weighings"]
-        assert "/api/v1/weighings/batch" in schema["paths"]
-        assert "post" in schema["paths"]["/api/v1/weighings/batch"]
-
-    def test_group_paths_exist(self) -> None:
-        schema = _weighing_schema()
-        assert "/api/v1/weighings/groups" in schema["paths"]
-        assert "get" in schema["paths"]["/api/v1/weighings/groups"]
-        assert "delete" in schema["paths"]["/api/v1/weighings/groups"]
-        assert "/api/v1/weighings/groups/date-change" in schema["paths"]
-        assert "post" in schema["paths"]["/api/v1/weighings/groups/date-change"]
-
-    def test_report_paths_exist(self) -> None:
-        schema = _weighing_schema()
-        assert "/api/v1/weighings/herd-summary" in schema["paths"]
-        assert "/api/v1/weighings/matrix" in schema["paths"]
-        assert "/api/v1/weighings/matrix/export" in schema["paths"]
-
-    def test_cattle_subresource_paths_exist(self) -> None:
-        schema = _weighing_schema()
-        for path in (
-            "/api/v1/weighings/cattle/{cattle_id}/latest",
-            "/api/v1/weighings/cattle/{cattle_id}/history",
-            "/api/v1/weighings/cattle/{cattle_id}/performance",
-        ):
-            assert path in schema["paths"], path
-
-    def test_correction_and_deletion_paths_exist(self) -> None:
-        schema = _weighing_schema()
-        assert "patch" in schema["paths"]["/api/v1/weighings/{weighing_id}"]
-        assert "delete" in schema["paths"]["/api/v1/weighings/{weighing_id}"]
-
-    def test_create_requires_authentication(self) -> None:
-        schema = _weighing_schema()
-        operation = schema["paths"]["/api/v1/weighings"]["post"]
-        assert "security" in operation
 
 
 class TestWeighingContract:

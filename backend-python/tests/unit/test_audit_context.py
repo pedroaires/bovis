@@ -10,22 +10,9 @@ from bovis.domain.errors import ValidationError
 
 
 class TestAuditEvent:
-    """Audit events capture required fields and English action names."""
+    """Audit events validate action casing, reasons, and state serialization."""
 
-    def test_audit_event_requires_fields(self) -> None:
-        event = AuditEvent(
-            actor_id=1,
-            action="CATTLE_REGISTERED",
-            entity_type="cattle",
-            entity_id=10,
-            request_id="req-1",
-            timestamp=datetime(2026, 1, 15, 10, 0),
-        )
-        assert event.actor_id == 1
-        assert event.action == "CATTLE_REGISTERED"
-        assert event.entity_id == 10
-
-    def test_action_must_be_uppercase_english(self) -> None:
+    def test_action_must_be_uppercase(self) -> None:
         with pytest.raises(ValidationError):
             AuditEvent(
                 actor_id=1,
@@ -36,7 +23,7 @@ class TestAuditEvent:
                 timestamp=datetime.now(),
             )
 
-    def test_entity_type_must_be_lowercase_english(self) -> None:
+    def test_entity_type_must_be_lowercase(self) -> None:
         with pytest.raises(ValidationError):
             AuditEvent(
                 actor_id=1,
@@ -59,27 +46,26 @@ class TestAuditEvent:
                 reason="   ",
             )
 
-    def test_requires_reason_for_destructive_actions(self) -> None:
+    @pytest.mark.parametrize(
+        "action, expected",
+        [
+            ("CATTLE_DELETED", True),
+            ("CATTLE_REMOVED", True),
+            ("SALE_REVERSED", True),
+            ("CATTLE_DEATH", True),
+            ("CATTLE_REGISTERED", False),
+        ],
+    )
+    def test_reason_policy(self, action, expected) -> None:
         event = AuditEvent(
             actor_id=1,
-            action="CATTLE_DELETED",
+            action=action,
             entity_type="cattle",
             entity_id=10,
             request_id="req-1",
             timestamp=datetime.now(),
         )
-        assert event.requires_reason()
-
-    def test_reason_not_required_for_creation(self) -> None:
-        event = AuditEvent(
-            actor_id=1,
-            action="CATTLE_REGISTERED",
-            entity_type="cattle",
-            entity_id=10,
-            request_id="req-1",
-            timestamp=datetime.now(),
-        )
-        assert not event.requires_reason()
+        assert event.requires_reason() is expected
 
     def test_to_dict_serializes_states(self) -> None:
         event = AuditEvent(

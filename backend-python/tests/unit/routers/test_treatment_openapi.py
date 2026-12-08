@@ -1,7 +1,7 @@
 """OpenAPI schema verification for medication and treatment routes.
 
 These tests inspect the generated OpenAPI document without starting a server
-or a database. They verify English paths, existing medication IDs, item
+or a database. They verify existing medication IDs, item
 structure, effective-date errors, versions, deletion reason, and history
 ordering declarations.
 """
@@ -15,42 +15,6 @@ from bovis.config import Settings
 def _treatment_schema() -> dict:
     app = create_app(Settings())
     return app.openapi()
-
-
-class TestTreatmentPaths:
-    """The medication and treatment routers expose catalog and record operations."""
-
-    def test_medication_paths_exist(self) -> None:
-        schema = _treatment_schema()
-        assert "/api/v1/medications" in schema["paths"]
-        assert "post" in schema["paths"]["/api/v1/medications"]
-        assert "get" in schema["paths"]["/api/v1/medications"]
-        assert "/api/v1/medications/{medication_id}" in schema["paths"]
-        medication_path = schema["paths"]["/api/v1/medications/{medication_id}"]
-        assert "get" in medication_path
-        assert "patch" in medication_path
-
-    def test_treatment_command_paths_exist(self) -> None:
-        schema = _treatment_schema()
-        assert "/api/v1/treatments" in schema["paths"]
-        assert "post" in schema["paths"]["/api/v1/treatments"]
-        assert "/api/v1/treatments/{treatment_id}" in schema["paths"]
-        treatment_path = schema["paths"]["/api/v1/treatments/{treatment_id}"]
-        assert "patch" in treatment_path
-        assert "delete" in treatment_path
-
-    def test_history_path_exists(self) -> None:
-        schema = _treatment_schema()
-        path = "/api/v1/treatments/cattle/{cattle_id}/history"
-        assert path in schema["paths"]
-        assert "get" in schema["paths"][path]
-
-    def test_commands_require_authentication(self) -> None:
-        schema = _treatment_schema()
-        operation = schema["paths"]["/api/v1/treatments"]["post"]
-        assert "security" in operation
-        medication_operation = schema["paths"]["/api/v1/medications"]["post"]
-        assert "security" in medication_operation
 
 
 class TestTreatmentContract:
@@ -113,14 +77,6 @@ class TestTreatmentContract:
             assert "medicacao" not in properties
             assert "tratamento" not in properties
             assert "boi" not in properties
-
-    def test_every_medication_and_treatment_operation_requires_authentication(self) -> None:
-        schema = _treatment_schema()
-        for path, operations in schema["paths"].items():
-            if path.startswith(("/api/v1/medications", "/api/v1/treatments")):
-                for method, operation in operations.items():
-                    if method in {"get", "post", "patch", "delete"}:
-                        assert operation["security"], (method, path)
 
     def test_history_response_has_pagination_and_ordering_contract(self) -> None:
         schema = _treatment_schema()

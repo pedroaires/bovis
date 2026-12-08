@@ -302,29 +302,6 @@ class TestRegisterCattleDirectly:
                 registration_date=date(2026, 1, 16),
             )
 
-    async def test_register_duplicate_operational_number_rejected(
-        self,
-        context: CommandContext,
-        breed_repo: InMemoryBreedRepository,
-        cattle_repo: InMemoryCattleRepository,
-        event_repo: InMemoryCattleStatusEventRepository,
-        existing_breed: Breed,
-        existing_cattle: Cattle,
-        identifier: DeterministicIdentifier,
-        clock: FixedClock,
-        audit: RecordingAuditStore,
-    ) -> None:
-        handler = RegisterCattleDirectly(
-            breed_repo, cattle_repo, event_repo, identifier, clock, audit
-        )
-        with pytest.raises(CattleNumberConflictError):
-            await handler(
-                context,
-                cattle_number=existing_cattle.cattle_number,
-                breed_id=existing_breed.id,
-                registration_date=date(2026, 1, 14),
-            )
-
 
 class TestUpdateCattleMetadata:
     """Metadata updates respect optimistic versioning."""
@@ -524,20 +501,34 @@ class TestRollbackBehavior:
         clock: FixedClock,
         audit: RecordingAuditStore,
         uow: FakeUnitOfWork,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        original_append = audit.append
+
+        async def fail_after_staging(event):
+            await original_append(event)
+            assert cattle_repo.staged
+            assert event_repo.staged
+            raise RuntimeError("audit unavailable")
+
+        monkeypatch.setattr(audit, "append", fail_after_staging)
         handler = RegisterCattleDirectly(
             breed_repo, cattle_repo, event_repo, identifier, clock, audit
         )
-        with pytest.raises(CattleNumberConflictError):
+        with pytest.raises(RuntimeError, match="audit unavailable"):
             await handler(
                 context,
-                cattle_number=existing_cattle.cattle_number,
+                cattle_number="C002",
                 breed_id=existing_breed.id,
                 registration_date=date(2026, 1, 14),
             )
+        assert audit.staged
         await uow.rollback()
         audit.rollback()
         assert len(cattle_repo.committed) == 1
         assert len(event_repo.committed) == 1
         assert not audit.committed
+        assert not cattle_repo.staged
+        assert not event_repo.staged
+        assert not audit.staged
         assert uow.rolled_back

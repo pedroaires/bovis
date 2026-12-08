@@ -8,6 +8,7 @@ in-memory repositories.
 from __future__ import annotations
 
 import zipfile
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
@@ -229,8 +230,12 @@ class TestCattlePerformance:
     async def test_performance_without_measurements(self, cattle_repo, measured_cattle) -> None:
         result = await GetCattlePerformance(InMemoryWeighingRepository(), cattle_repo)(100)
         assert result == {
-            "cattle_id": 100, "measurement_count": 0,
-            "latest_weight": None, "latest_date": None, "previous_weight": None, "gmd": None,
+            "cattle_id": 100,
+            "measurement_count": 0,
+            "latest_weight": None,
+            "latest_date": None,
+            "previous_weight": None,
+            "gmd": None,
         }
 
 
@@ -273,11 +278,17 @@ class TestGroupedAndHerdSummaries:
         repo.herd_summary_page.return_value = ([(latest, previous)], 10001)
         result = await GetHerdSummary(repo, cattle_repo)(page=501, size=20)
         assert result == {
-            "total": 10001, "page": 501, "size": 20,
-            "items": [{
-                "cattle_id": 10001, "latest_weight": Decimal("315.00"),
-                "latest_date": "2026-01-20", "gmd": Decimal("1.00"),
-            }],
+            "total": 10001,
+            "page": 501,
+            "size": 20,
+            "items": [
+                {
+                    "cattle_id": 10001,
+                    "latest_weight": Decimal("315.00"),
+                    "latest_date": "2026-01-20",
+                    "gmd": Decimal("1.00"),
+                }
+            ],
         }
         repo.herd_summary_page.assert_awaited_once_with(offset=10000, limit=20)
         repo.list_latest_per_cattle.assert_not_awaited()
@@ -296,7 +307,8 @@ class TestGroupedAndHerdSummaries:
         assert await repo.herd_summary_page(offset=10001, limit=20) == ([], 10001)
         first, _ = await repo.herd_summary_page(offset=0, limit=2)
         assert [(latest.cattle_id, previous) for latest, previous in first] == [
-            (1, None), (2, None)
+            (1, None),
+            (2, None),
         ]
 
     async def test_fake_recent_reads_honor_staged_deletes(self, clock) -> None:
@@ -350,13 +362,17 @@ class TestWeightMatrix:
         measured_cattle: Cattle,
         clock: FixedClock,
     ) -> None:
+        await cattle_repo.add(replace(measured_cattle, id=90, cattle_number="Z009"))
         await weighing_repo.add(_weigh(weighing_repo, 1, 100, date(2026, 1, 5), "300.00", clock))
         await weighing_repo.add(_weigh(weighing_repo, 2, 100, date(2026, 1, 20), "315.00", clock))
         handler = GetWeightMatrix(weighing_repo, cattle_repo, clock)
-        matrix = await handler(dates=[date(2026, 1, 20), date(2026, 1, 5)])
+        matrix = await handler(dates=[date(2026, 1, 20), date(2026, 1, 5)], cattle_ids=[100, 90])
         assert matrix.dates == (date(2026, 1, 5), date(2026, 1, 20))
-        assert len(matrix.rows) == 1
-        row = matrix.rows[0]
+        assert [(row.cattle_id, row.cattle_number) for row in matrix.rows] == [
+            (90, "Z009"),
+            (100, measured_cattle.cattle_number),
+        ]
+        row = matrix.rows[1]
         assert row.weights == (Decimal("300.00"), Decimal("315.00"))
         assert row.interval_gmds == (Decimal("1.00"),)
         assert row.average_gmd == Decimal("1.00")
@@ -385,11 +401,13 @@ class TestXlsxParity:
     def test_workbook_matches_matrix_result(self, clock: FixedClock) -> None:
         dates = [date(2026, 1, 5), date(2026, 1, 20)]
         weights = {
+            (90, date(2026, 1, 5)): Decimal("250.00"),
+            (90, date(2026, 1, 20)): Decimal("280.00"),
             (100, date(2026, 1, 5)): Decimal("300.00"),
             (100, date(2026, 1, 20)): Decimal("315.00"),
         }
         matrix = build_weight_matrix(
-            cattle_labels={100: "C001"},
+            cattle_labels={100: "C001", 90: "Z009"},
             dates=validate_matrix_dates(dates, current_date=clock.current_date()),
             weights=weights,
         )
@@ -399,12 +417,28 @@ class TestXlsxParity:
             sheet = archive.read("xl/worksheets/sheet1.xml").decode()
         root = ElementTree.fromstring(sheet)
         namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-        text_cells = [element.text for element in root.iterfind(".//s:is/s:t", namespace)]
-        assert "Weight 2026-01-05 (kg)" in text_cells
-        assert "Weight 2026-01-20 (kg)" in text_cells
-        assert "Average GMD (kg/day)" in text_cells
-        assert "Total Gain (kg)" in text_cells
-        assert "C001" in text_cells
+        rows = []
+        for row in root.iterfind(".//s:row", namespace):
+            values = []
+            for cell in row.findall("s:c", namespace):
+                if cell.get("t") == "inlineStr":
+                    values.append(cell.findtext("s:is/s:t", namespaces=namespace))
+                else:
+                    values.append(Decimal(cell.findtext("s:v", namespaces=namespace)))
+            rows.append(values)
+        assert rows == [
+            [
+                "Cattle ID",
+                "Cattle Number",
+                "Weight 2026-01-05 (kg)",
+                "Weight 2026-01-20 (kg)",
+                "GMD interval (kg/day)",
+                "Average GMD (kg/day)",
+                "Total Gain (kg)",
+            ],
+            [90, "Z009", 250, 280, 2, 2, 30],
+            [100, "C001", 300, 315, 1, 1, 15],
+        ]
 
     def test_row_count_bound_applies(self, clock: FixedClock) -> None:
         labels = {index: f"C{index:03d}" for index in range(1, MAX_MATRIX_ROWS + 2)}

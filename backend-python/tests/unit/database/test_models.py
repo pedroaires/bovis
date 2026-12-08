@@ -8,7 +8,9 @@ relationship declared in the disposable schema.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import ForeignKeyConstraint, Index, UniqueConstraint
+from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy.dialects.postgresql import dialect
+from sqlalchemy.schema import CreateIndex
 
 from bovis.infrastructure.database import models
 
@@ -141,15 +143,18 @@ class TestSchemaMetadata:
         unique = [c for c in table.constraints if isinstance(c, UniqueConstraint)]
         assert any(set(c.columns.keys()) == {"user_id", "operation", "key"} for c in unique)
 
-    def test_cattle_number_lookup_index_exists(self) -> None:
+    def test_cattle_number_lookup_is_indexed_but_not_unique(self) -> None:
         table = models.metadata.tables["cattle"]
-        indexes = [idx for idx in table.indexes if isinstance(idx, Index)]
-        operational_index = next(
-            (idx for idx in indexes if idx.name == "ix_cattle_number"),
-            None,
+        index = next(idx for idx in table.indexes if idx.name == "ix_cattle_number")
+        assert list(index.columns.keys()) == ["cattle_number"]
+        assert not index.unique
+        ddl = str(CreateIndex(index).compile(dialect=dialect()))
+        assert ddl == "CREATE INDEX ix_cattle_number ON cattle (cattle_number)"
+        assert not any(idx.unique and "cattle_number" in idx.columns for idx in table.indexes)
+        assert not any(
+            isinstance(constraint, UniqueConstraint) and "cattle_number" in constraint.columns
+            for constraint in table.constraints
         )
-        assert operational_index is not None
-        assert not operational_index.unique
 
     def test_user_refresh_sessions_relationship(self) -> None:
         assert models.User.refresh_sessions.property.mapper.class_ is models.RefreshSession

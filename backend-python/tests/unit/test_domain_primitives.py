@@ -1,8 +1,4 @@
-"""Failing unit tests for shared domain primitives.
-
-These tests define the expected behavior of value objects and policies before
-they are implemented.
-"""
+"""Tests for shared domain validation and normalization policies."""
 
 from datetime import date
 from decimal import Decimal
@@ -10,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 from bovis.domain.clock import FixedClock
-from bovis.domain.errors import DomainError, ValidationError
+from bovis.domain.errors import ValidationError
 from bovis.domain.pagination import Pagination
 from bovis.domain.primitives import BusinessDate, normalize_name, quantize
 
@@ -96,7 +92,3 @@ class TestDomainErrors:
         error = ValidationError("invalid weight")
         assert error.code == "VALIDATION_ERROR"
         assert str(error) == "invalid weight"
-
-    def test_domain_errors_are_exception_subclasses(self) -> None:
-        assert issubclass(ValidationError, DomainError)
-        assert issubclass(ValidationError, Exception)

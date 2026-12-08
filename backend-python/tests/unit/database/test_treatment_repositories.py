@@ -145,6 +145,5 @@ class TestSQLAlchemyTreatmentRepository:
 
         statement = session.execute.await_args.args[0]
         sql = _compile(statement)
-        assert "treatments.cattle_id" in sql
-        assert "treatments.administration_date DESC" in sql
-        assert "treatments.id DESC" in sql
+        assert "WHERE treatments.cattle_id = 100" in sql
+        assert "ORDER BY treatments.administration_date DESC, treatments.id DESC" in sql

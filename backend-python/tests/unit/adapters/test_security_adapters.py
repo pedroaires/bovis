@@ -2,7 +2,7 @@
 
 These tests verify that password hashing, JWT signing, refresh-token hashing,
 and refresh-token generation behave correctly with deterministic injected
-randomness and time. Plaintext secrets must never be persisted or logged.
+randomness and time. Hash outputs must not expose plaintext secrets.
 """
 
 from __future__ import annotations
@@ -124,32 +124,3 @@ class TestJWTTokenService:
         assert token1
         assert token1 != token2
         assert len(token1) >= 32
-
-    def test_plaintext_password_not_logged_by_hasher(self) -> None:
-        """A smoke test confirming the adapter interface never exposes secrets.
-
-        Real protection is enforced by never logging adapter inputs; this test
-        documents that expectation for the hasher interface.
-        """
-        hasher = PwdlibPasswordHasher()
-        password = "secret-password"
-        hashed = hasher.hash(password)
-        # The returned hash must not contain the plaintext password.
-        assert password not in hashed
-
-
-class TestSecurityAdapterSecrets:
-    """Security adapters never persist or log plaintext secrets."""
-
-    def test_hash_only_stores_argon2_output(self) -> None:
-        hasher = PwdlibPasswordHasher()
-        hashed = hasher.hash("my-password")
-        # Argon2 hashes encode parameters and salt, never the plaintext.
-        assert "my-password" not in hashed
-
-    def test_refresh_token_hash_hides_token_value(self) -> None:
-        service = _jwt_service()
-        token = "super-secret-refresh-token"
-        hashed = service.hash_refresh_token(token)
-        assert token not in hashed
-        assert hashed != token

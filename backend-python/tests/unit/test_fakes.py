@@ -139,15 +139,11 @@ async def test_cattle_fake_locks_sorted_unique_ids_and_returns_domain_entities()
 class TestInMemoryRepository:
     """Repositories stage changes and commit or roll back atomically."""
 
-    async def test_staged_entity_is_not_committed(self) -> None:
+    async def test_commit_publishes_staged_entity(self) -> None:
         repo: InMemoryRepository[str] = InMemoryRepository()
         await repo.add("entity")
         assert repo.staged
         assert not repo.committed
-
-    async def test_commit_moves_staged_to_committed(self) -> None:
-        repo: InMemoryRepository[str] = InMemoryRepository()
-        await repo.add("entity")
         repo.commit()
         assert not repo.staged
         assert repo.committed
@@ -171,18 +167,6 @@ class TestInMemoryRepository:
 class TestFakeUnitOfWork:
     """Unit of work tracks commit, rollback, and lock order."""
 
-    async def test_commit_records_flag(self) -> None:
-        uow = FakeUnitOfWork()
-        await uow.commit()
-        assert uow.committed
-        assert not uow.rolled_back
-
-    async def test_rollback_records_flag(self) -> None:
-        uow = FakeUnitOfWork()
-        await uow.rollback()
-        assert uow.rolled_back
-        assert not uow.committed
-
     async def test_lock_requests_recorded_in_order(self) -> None:
         uow = FakeUnitOfWork()
         uow.request_lock("cattle", 3)
@@ -194,24 +178,25 @@ class TestFakeUnitOfWork:
             ("cattle", 2),
         ]
 
-    async def test_commit_propagates_to_registered_repositories(self) -> None:
+    @pytest.mark.parametrize("operation", ["commit", "rollback"])
+    async def test_completion_propagates_to_registered_repositories(self, operation) -> None:
         repo: InMemoryRepository[str] = InMemoryRepository()
         await repo.add("entity")
         uow = FakeUnitOfWork()
         uow.register_repository("items", repo)
-        await uow.commit()
-        assert repo.committed
+        await getattr(uow, operation)()
+        assert not repo.staged
+        assert bool(repo.committed) == (operation == "commit")
+        assert uow.committed == (operation == "commit")
+        assert uow.rolled_back == (operation == "rollback")
 
 
 class TestFixedClock:
     """Fixed clock returns deterministic time."""
 
-    def test_current_date(self) -> None:
+    def test_date_and_default_time_are_consistent(self) -> None:
         clock = FixedClock(today=date(2026, 1, 15))
         assert clock.current_date() == date(2026, 1, 15)
-
-    def test_now_defaults_to_start_of_day(self) -> None:
-        clock = FixedClock(today=date(2026, 1, 15))
         assert clock.now() == datetime(2026, 1, 15, 0, 0)
 
     def test_now_uses_provided_datetime(self) -> None:
@@ -233,14 +218,10 @@ class TestDeterministicIdentifier:
 class TestFakePasswordHasher:
     """Fake hasher verifies its own hashes deterministically."""
 
-    def test_hash_includes_password(self) -> None:
-        hasher = FakePasswordHasher()
-        hashed = hasher.hash("password")
-        assert hashed == "hashed:password"
-
     def test_verify_matches_hash(self) -> None:
         hasher = FakePasswordHasher()
         hashed = hasher.hash("password")
+        assert hashed == "hashed:password"
         assert hasher.verify("password", hashed)
         assert not hasher.verify("wrong", hashed)
 

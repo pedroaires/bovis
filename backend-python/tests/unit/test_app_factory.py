@@ -9,12 +9,8 @@ def test_app_imports_and_opens_api_generation() -> None:
     settings = Settings()
     app = create_app(settings)
 
-    assert app.title == "Bovis API"
-
     schema = app.openapi()
     assert schema["info"]["title"] == "Bovis API"
-    assert "/health/live" in schema["paths"]
-    assert "/health/ready" in schema["paths"]
 
 
 def test_openapi_is_disabled_in_production() -> None:
@@ -33,8 +29,12 @@ def test_openapi_is_disabled_in_production() -> None:
 
 def test_cors_middleware_is_registered() -> None:
     """CORS middleware is installed from configured origins."""
-    settings = Settings(cors_origins="https://app.example.com")
+    settings = Settings(cors_origins="https://app.example.com, https://admin.example.com")
     app = create_app(settings)
 
-    middleware_classes = [m.cls.__name__ for m in app.user_middleware]
-    assert "CORSMiddleware" in middleware_classes
+    cors = [m for m in app.user_middleware if m.cls.__name__ == "CORSMiddleware"]
+    assert len(cors) == 1
+    assert cors[0].kwargs["allow_origins"] == [
+        "https://app.example.com",
+        "https://admin.example.com",
+    ]

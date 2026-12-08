@@ -1,8 +1,8 @@
 """OpenAPI schema verification for breed and cattle routers.
 
 These tests inspect the generated OpenAPI document without starting a server
-or a database. They verify English paths, camelCase contract fields, security
-declarations, and the cattle registry's permanent-identity and lifecycle model.
+or a database. They verify camelCase contract fields and the cattle registry's
+permanent-identity and lifecycle model.
 """
 
 from __future__ import annotations
@@ -14,50 +14,6 @@ from bovis.config import Settings
 def _cattle_schema() -> dict:
     app = create_app(Settings())
     return app.openapi()
-
-
-class TestBreedPaths:
-    """The breeds router exposes explicit catalog operations."""
-
-    def test_breeds_list_and_create_paths_exist(self) -> None:
-        schema = _cattle_schema()
-        assert "/api/v1/breeds" in schema["paths"]
-        assert "get" in schema["paths"]["/api/v1/breeds"]
-        assert "post" in schema["paths"]["/api/v1/breeds"]
-
-    def test_breed_detail_and_delete_paths_exist(self) -> None:
-        schema = _cattle_schema()
-        assert "/api/v1/breeds/{breed_id}" in schema["paths"]
-        assert "get" in schema["paths"]["/api/v1/breeds/{breed_id}"]
-        assert "delete" in schema["paths"]["/api/v1/breeds/{breed_id}"]
-
-    def test_create_breed_requires_authentication(self) -> None:
-        schema = _cattle_schema()
-        operation = schema["paths"]["/api/v1/breeds"]["post"]
-        assert "security" in operation
-
-
-class TestCattlePaths:
-    """The cattle router exposes the registry lifecycle operations."""
-
-    def test_register_and_search_paths_exist(self) -> None:
-        schema = _cattle_schema()
-        assert "/api/v1/cattle" in schema["paths"]
-        assert "post" in schema["paths"]["/api/v1/cattle"]
-        assert "get" in schema["paths"]["/api/v1/cattle"]
-
-    def test_detail_metadata_death_archive_history_paths_exist(self) -> None:
-        schema = _cattle_schema()
-        assert "get" in schema["paths"]["/api/v1/cattle/{cattle_id}"]
-        assert "patch" in schema["paths"]["/api/v1/cattle/{cattle_id}/metadata"]
-        assert "post" in schema["paths"]["/api/v1/cattle/{cattle_id}/death"]
-        assert "post" in schema["paths"]["/api/v1/cattle/{cattle_id}/archive"]
-        assert "get" in schema["paths"]["/api/v1/cattle/{cattle_id}/history"]
-
-    def test_register_cattle_requires_authentication(self) -> None:
-        schema = _cattle_schema()
-        operation = schema["paths"]["/api/v1/cattle"]["post"]
-        assert "security" in operation
 
 
 class TestCattleContract:

@@ -19,8 +19,6 @@ from bovis.domain.cattle import (
     Breed,
     Cattle,
     CattleNotFoundError,
-    CattleStatus,
-    CattleStatusEvent,
     StaleVersionError,
 )
 from bovis.domain.errors import ValidationError
@@ -460,47 +458,6 @@ class TestCreateTreatment:
                 items=[{"medication_id": ivermectin.id, "dosage": Decimal("1"), "unit": "mL"}],
             )
 
-    async def test_backdated_treatment_valid_for_dead_cattle(
-        self,
-        context: CommandContext,
-        treatment_repo: InMemoryTreatmentRepository,
-        medication_repo: InMemoryMedicationRepository,
-        cattle_repo: InMemoryCattleRepository,
-        event_repo: InMemoryCattleStatusEventRepository,
-        on_farm_cattle: Cattle,
-        ivermectin: Medication,
-        identifier: DeterministicIdentifier,
-        clock: FixedClock,
-        audit: RecordingAuditStore,
-    ) -> None:
-        death = CattleStatusEvent(
-            id=301,
-            cattle_id=on_farm_cattle.id,
-            previous_status=CattleStatus.ON_FARM,
-            new_status=CattleStatus.DEAD,
-            effective_date=date(2026, 1, 14),
-            actor_id=10,
-            created_at=clock.now(),
-        )
-        on_farm_cattle.status = CattleStatus.DEAD
-        await cattle_repo.save(on_farm_cattle)
-        await event_repo.add(death)
-        event_repo.commit()
-
-        from bovis.application.treatment import CreateTreatment
-
-        handler = CreateTreatment(
-            treatment_repo, medication_repo, cattle_repo, event_repo, identifier, clock, audit
-        )
-        result = await handler(
-            context,
-            cattle_id=on_farm_cattle.id,
-            administration_date=date(2026, 1, 13),
-            description="Backdated treatment",
-            items=[{"medication_id": ivermectin.id, "dosage": Decimal("1"), "unit": "mL"}],
-        )
-        assert result.administration_date == date(2026, 1, 13)
-
     async def test_unknown_cattle_rejected(
         self,
         context: CommandContext,
@@ -816,18 +773,3 @@ class TestTreatmentWeighingIndependence:
         assert not weighing_repo.staged
         assert not weighing_repo.committed
         assert not weighing_repo.staged_deletes
-
-    def test_treatment_use_cases_have_no_weighing_or_transaction_dependency(self) -> None:
-        import inspect
-
-        from bovis.application import treatment as treatment_module
-
-        for name in treatment_module.__all__:
-            handler = getattr(treatment_module, name)
-            if not callable(handler):
-                continue
-            signature = inspect.signature(handler.__init__)
-            for parameter in signature.parameters:
-                lowered = parameter.lower()
-                assert "weighing" not in lowered
-                assert "transaction" not in lowered

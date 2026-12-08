@@ -5,12 +5,13 @@ These tests use mocked async engines so they do not require PostgreSQL.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from bovis.config import Environment, Settings
+from bovis.infrastructure.database.models import Base
 from bovis.infrastructure.database.reset import ResetNotAllowedError, reset_database
 from bovis.infrastructure.database.startup import (
     check_database_readiness,
@@ -32,7 +33,7 @@ class TestCreateDatabaseSchema:
         await create_database_schema(engine)
 
         engine.begin.assert_called_once()
-        conn.run_sync.assert_called_once()
+        conn.run_sync.assert_awaited_once_with(Base.metadata.create_all)
 
 
 class TestCheckDatabaseReadiness:
@@ -82,8 +83,11 @@ class TestResetDatabase:
         await reset_database(engine, settings, confirmed=True)
 
         engine.begin.assert_called_once()
-        conn = await engine.begin.return_value.__aenter__()
-        assert conn.run_sync.call_count == 2  # drop_all + create_all
+        conn = engine.begin.return_value.__aenter__.return_value
+        assert conn.run_sync.await_args_list == [
+            call(Base.metadata.drop_all),
+            call(Base.metadata.create_all),
+        ]
 
     async def test_reset_refused_in_production(self, engine: MagicMock) -> None:
         settings = Settings(

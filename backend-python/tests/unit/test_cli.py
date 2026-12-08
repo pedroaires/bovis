@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from bovis.__main__ import main
 from bovis.config import Environment, Settings
+from bovis.infrastructure.database.models import Base
 
 
 class TestResetCommand:
@@ -24,11 +25,20 @@ class TestResetCommand:
         engine.begin.return_value = context_manager
         return engine
 
-    def test_reset_command_refuses_production(self, mock_engine: MagicMock) -> None:
+    @pytest.mark.parametrize(
+        "environment, message",
+        [
+            (Environment.PRODUCTION, "not allowed in production"),
+            (Environment.DEVELOPMENT, "schema reset is not enabled"),
+        ],
+    )
+    def test_reset_command_refuses_unsafe_settings(
+        self, mock_engine: MagicMock, environment, message
+    ) -> None:
         from bovis.infrastructure.database.reset import ResetNotAllowedError
 
         settings = Settings(
-            environment=Environment.PRODUCTION,
+            environment=environment,
             secret_key="a-production-secret-that-is-long-enough-for-use",
             allow_schema_reset=False,
         )
@@ -40,12 +50,13 @@ class TestResetCommand:
                 return_value=mock_engine,
             ),
             patch("bovis.__main__.uvicorn.run") as run_mock,
-            pytest.raises(ResetNotAllowedError, match="not allowed in production"),
+            pytest.raises(ResetNotAllowedError, match=message),
         ):
             main(["reset", "--yes"])
 
         run_mock.assert_not_called()
         mock_engine.begin.assert_not_called()
+        mock_engine.dispose.assert_awaited_once()
 
     def test_reset_command_runs_when_allowed(self, mock_engine: MagicMock) -> None:
         settings = Settings(
@@ -66,6 +77,12 @@ class TestResetCommand:
         assert result == 0
         run_mock.assert_not_called()
         mock_engine.begin.assert_called_once()
+        connection = mock_engine.begin.return_value.__aenter__.return_value
+        assert connection.run_sync.await_args_list == [
+            call(Base.metadata.drop_all),
+            call(Base.metadata.create_all),
+        ]
+        mock_engine.dispose.assert_awaited_once()
 
     def test_reset_command_refuses_without_confirmation(self, mock_engine: MagicMock) -> None:
         from bovis.infrastructure.database.reset import ResetNotAllowedError
@@ -176,6 +193,8 @@ class TestBootstrapAdminCommand:
             password="password123",
         )
         mock_session.commit.assert_awaited_once()
+        mock_session.close.assert_awaited_once()
+        mock_engine.dispose.assert_awaited_once()
 
     def test_bootstrap_admin_refuses_missing_password(self, mock_engine: MagicMock) -> None:
         settings = Settings()

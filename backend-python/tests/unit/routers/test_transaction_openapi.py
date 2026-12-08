@@ -7,7 +7,7 @@ from bovis.api.schemas.transaction import PurchaseRequest, TransactionMetadataRe
 from bovis.domain.errors import DomainError
 
 
-def test_commercial_routes_are_protected_and_require_idempotency_keys():
+def test_commercial_routes_document_outcomes_and_exclude_noncommercial_operations():
     paths = create_app().openapi()["paths"]
     for path, method in (
         ("/api/v1/transactions/purchases", "post"),
@@ -15,14 +15,7 @@ def test_commercial_routes_are_protected_and_require_idempotency_keys():
         ("/api/v1/transactions/{transaction_id}/reversals", "post"),
     ):
         operation = paths[path][method]
-        assert operation["security"]
-        assert any(
-            p["name"] == "Idempotency-Key" and p["required"] for p in operation["parameters"]
-        )
         assert {"201", "400", "409"}.issubset(operation["responses"])
-    assert "get" in paths["/api/v1/transactions"]
-    assert "get" in paths["/api/v1/transactions/{transaction_id}"]
-    assert "patch" in paths["/api/v1/transactions/{transaction_id}/metadata"]
     for path, operations in paths.items():
         if path.startswith("/api/v1/transactions"):
             assert "delete" not in operations

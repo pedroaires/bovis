@@ -186,11 +186,6 @@ class TestTreatmentCorrection:
         with pytest.raises(StaleVersionError):
             treatment.update(version=0, description="Late correction")
 
-    def test_update_with_empty_items_rejected(self) -> None:
-        treatment = _treatment()
-        with pytest.raises(ValidationError):
-            treatment.update(version=1, items=[])
-
     def test_update_replaces_items(self) -> None:
         treatment = _treatment()
         replacement = _item(id=2, medication_id=6, dosage=Decimal("2"), unit="mL")

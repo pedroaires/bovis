@@ -18,7 +18,6 @@ from bovis.domain.transaction import (
     TransactionState,
 )
 from bovis.infrastructure.database import models
-from bovis.infrastructure.database.cattle_repositories import cattle_lock_query
 from bovis.infrastructure.database.transaction_repositories import (
     SQLAlchemyTransactionRepository,
     later_history_query,
@@ -57,13 +56,12 @@ def compile_sql(query):
     return str(query.compile(dialect=dialect(), compile_kwargs={"literal_binds": True}))
 
 
-def test_sorted_cattle_locks_and_transaction_locks():
-    sql = compile_sql(cattle_lock_query([9, 2, 9]))
-    assert "IN (2, 9)" in sql and "ORDER BY cattle.id" in sql
-    assert "FOR UPDATE OF cattle" in sql
-    assert "FOR UPDATE OF transactions" in compile_sql(
-        transaction_detail_query(10, for_update=True)
-    )
+def test_transaction_lock_refreshes_existing_row():
+    query = transaction_detail_query(10, for_update=True)
+    sql = compile_sql(query)
+    assert "WHERE transactions.id = 10" in sql
+    assert "FOR UPDATE OF transactions" in sql
+    assert query.get_execution_options()["populate_existing"] is True
 
 
 def test_history_query_includes_all_categories_and_null_transaction_events():

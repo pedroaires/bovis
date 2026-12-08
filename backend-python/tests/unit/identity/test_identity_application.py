@@ -1,7 +1,7 @@
-"""Failing unit tests for identity application use cases.
+"""Unit tests for identity application use cases.
 
 These tests exercise login, refresh, logout, current-user discovery, and
-administrator user management through the test ports before implementation.
+administrator user management through in-memory test ports.
 """
 
 from __future__ import annotations
@@ -284,8 +284,13 @@ class TestAuthenticateUser:
         handler = AuthenticateUser(
             user_repo, session_repo, hasher, token_service, identifier, clock, limiter
         )
-        with pytest.raises(AuthenticationError):
+        with pytest.raises(AuthenticationError) as wrong_password:
             await handler(email="user@example.com", password="wrong")
+        with pytest.raises(AuthenticationError) as unknown_user:
+            await handler(email="missing@example.com", password="password123")
+        assert wrong_password.value.code == unknown_user.value.code
+        assert str(wrong_password.value) == str(unknown_user.value)
+        assert not session_repo.staged
 
     async def test_disabled_user_login_rejected_without_revealing_state(
         self,
@@ -388,6 +393,18 @@ class TestRefreshAccessToken:
         result = await handler(refresh_token=old_token)
         assert result["access_token"]
         assert result["refresh_token"] != old_token
+        old_session = await session_repo.get(1)
+        assert old_session.revoked
+        assert old_session.rotated_at == clock.now()
+        new_session = await session_repo.get_by_token_hash(
+            token_service.hash_refresh_token(result["refresh_token"])
+        )
+        assert new_session.id != old_session.id
+        assert new_session.user_id == old_session.user_id
+        assert new_session.family_id == old_session.family_id
+        assert not new_session.revoked
+        assert new_session.expires_at > clock.now()
+        assert len(await session_repo.list_by_family("family-1")) == 2
 
     async def test_rotated_token_is_rejected_and_revokes_family(
         self,
@@ -403,6 +420,7 @@ class TestRefreshAccessToken:
         with pytest.raises(RefreshReuseError):
             await handler(refresh_token="refresh-1")
         family = await session_repo.list_by_family("family-1")
+        assert len(family) == 2
         assert all(session.revoked for session in family)
 
     async def test_expired_refresh_token_rejected(
@@ -543,10 +561,15 @@ class TestGetCurrentUser:
 class TestListUsers:
     """Only administrators can list users."""
 
-    async def test_admin_lists_users(self, admin_context, user_repo):
+    async def test_admin_lists_users(self, admin_context, user_repo, normal_user):
         handler = ListUsers(user_repo)
         result = await handler(admin_context)
-        assert isinstance(result, list)
+        assert {user["id"]: user["email"] for user in result} == {
+            admin_context.actor_id: "admin@example.com",
+            normal_user.id: normal_user.email,
+        }
+        assert len(result) == 2
+        assert all("password_hash" not in user for user in result)
 
     async def test_non_admin_cannot_list(self, user_context, user_repo):
         handler = ListUsers(user_repo)

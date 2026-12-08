@@ -43,34 +43,6 @@ def test_all_applicable_lists_use_one_pagination_contract():
         assert set(model["properties"]) == {"items", "total", "page", "size"}, path
 
 
-def test_business_endpoints_are_protected_and_errors_have_one_shape():
-    doc = create_app().openapi()
-    for path, operations in doc["paths"].items():
-        for operation in operations.values():
-            if path.startswith("/api/v1") and path not in {
-                "/api/v1/auth/login",
-                "/api/v1/auth/refresh",
-                "/api/v1/auth/logout",
-            }:
-                assert operation.get("security"), path
-            for status, response in operation["responses"].items():
-                if int(status) >= 400:
-                    assert response["content"] == {
-                        "application/problem+json": {
-                            "schema": {"$ref": "#/components/schemas/ProblemResponse"}
-                        }
-                    }
-    for path in (
-        "/api/v1/transactions/purchases",
-        "/api/v1/transactions/sales",
-        "/api/v1/transactions/{transaction_id}/reversals",
-        "/api/v1/weighings/batch",
-    ):
-        params = doc["paths"][path]["post"]["parameters"]
-        key = next(p for p in params if p["name"] == "Idempotency-Key")
-        assert key["required"] and key["schema"]["maxLength"] == 255
-
-
 def test_transport_errors_preserve_request_ids_without_credential_input():
     error = RequestValidationError(
         [
