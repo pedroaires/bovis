@@ -14,7 +14,6 @@ import os
 import sys
 
 import uvicorn
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bovis.api.main import create_app
 from bovis.application.identity import BootstrapFirstAdmin
@@ -27,6 +26,7 @@ from bovis.infrastructure.database.identity_repositories import (
 )
 from bovis.infrastructure.database.session import (
     create_async_engine_from_settings,
+    create_session_factory,
 )
 from bovis.infrastructure.database.startup import create_database_readiness_checker
 from bovis.infrastructure.fakes.identifier import DeterministicIdentifier
@@ -111,7 +111,7 @@ async def _bootstrap_admin(
         sys.exit(2)
 
     engine = create_async_engine_from_settings(settings)
-    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    session_factory = create_session_factory(engine)
     async with session_factory() as session:
         users = SQLAlchemyUserRepository(session)
         handler = BootstrapFirstAdmin(

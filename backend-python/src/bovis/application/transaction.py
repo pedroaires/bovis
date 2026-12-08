@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -11,6 +9,7 @@ from typing import Any, cast
 
 from bovis.application.cattle_numbers import check_duplicate_numbers
 from bovis.application.context import CommandContext
+from bovis.application.idempotency import request_digest, validate_idempotency_key
 from bovis.application.ports import (
     AuditStore,
     BreedRepository,
@@ -81,11 +80,8 @@ class TransactionCommands:
         key: str,
         payload: dict[str, Any],
     ) -> tuple[str, dict[str, Any] | None]:
-        if not key.strip() or len(key) > 255:
-            raise ValidationError("idempotency key must contain 1 to 255 characters")
-        digest = hashlib.sha256(
-            json.dumps(payload, default=str, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
+        validate_idempotency_key(key)
+        digest = request_digest(payload)
         return digest, await self.idempotency.claim(context.actor_id, operation, key, digest)
 
     async def _audit(

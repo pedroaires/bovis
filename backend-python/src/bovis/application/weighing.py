@@ -7,7 +7,6 @@ commit. Transactions never create, own, or post weighings.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
@@ -15,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from bovis.application.context import CommandContext
+from bovis.application.idempotency import request_digest, validate_idempotency_key
 from bovis.application.ports import (
     AuditStore,
     CattleRepository,
@@ -348,11 +348,8 @@ class IdempotentWeighingBatch:
         items: Sequence[Mapping[str, Any]],
         idempotency_key: str,
     ) -> list[dict[str, Any]]:
-        if not idempotency_key.strip() or len(idempotency_key) > 255:
-            raise ValidationError("idempotency key must contain 1 to 255 characters")
-        digest = hashlib.sha256(
-            json.dumps(items, sort_keys=True, default=str, separators=(",", ":")).encode()
-        ).hexdigest()
+        validate_idempotency_key(idempotency_key)
+        digest = request_digest(items)
         replay = await self.idempotency.claim(
             context.actor_id, "WEIGHING_BATCH", idempotency_key, digest
         )

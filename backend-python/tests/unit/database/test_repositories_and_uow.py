@@ -8,13 +8,14 @@ rollback.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from bovis.infrastructure.database.models import User
 from bovis.infrastructure.database.repositories import SQLAlchemyRepository
+from bovis.infrastructure.database.session import create_session_factory
 from bovis.infrastructure.database.unit_of_work import SQLAlchemyUnitOfWork
 
 
@@ -109,3 +110,17 @@ class TestSQLAlchemyUnitOfWork:
         uow = SQLAlchemyUnitOfWork(MagicMock(spec=async_sessionmaker))
         with pytest.raises(RuntimeError, match="no active session"):
             _ = uow.session
+
+    def test_session_factory_delegates_to_canonical_helper(self) -> None:
+        engine = MagicMock(spec=AsyncEngine)
+        with patch("bovis.infrastructure.database.unit_of_work.create_session_factory") as create:
+            factory = SQLAlchemyUnitOfWork.create_session_factory(engine)
+        create.assert_called_once_with(engine)
+        assert factory is create.return_value
+
+    def test_canonical_session_factory_preserves_session_configuration(self) -> None:
+        engine = MagicMock(spec=AsyncEngine)
+        factory = create_session_factory(engine)
+        assert factory.class_ is AsyncSession
+        assert factory.kw["bind"] is engine
+        assert factory.kw["expire_on_commit"] is False

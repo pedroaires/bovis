@@ -146,9 +146,9 @@ class TestBootstrapAdminCommand:
                 return_value=mock_engine,
             ),
             patch(
-                "bovis.__main__.async_sessionmaker",
+                "bovis.__main__.create_session_factory",
                 return_value=mock_session_factory,
-            ),
+            ) as factory_mock,
             patch("bovis.__main__.SQLAlchemyUserRepository"),
             patch("bovis.__main__.BootstrapFirstAdmin") as handler_mock,
         ):
@@ -169,6 +169,7 @@ class TestBootstrapAdminCommand:
             )
 
         assert result == 0
+        factory_mock.assert_called_once_with(mock_engine)
         handler_mock.return_value.assert_awaited_once_with(
             email="admin@example.com",
             display_name="Admin",

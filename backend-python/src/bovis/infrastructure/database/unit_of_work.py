@@ -13,6 +13,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from bovis.application.ports import UnitOfWork
 from bovis.domain.cattle import StaleVersionError
+from bovis.infrastructure.database.session import create_session_factory
 
 
 class SQLAlchemyUnitOfWork(UnitOfWork):
@@ -20,8 +21,8 @@ class SQLAlchemyUnitOfWork(UnitOfWork):
 
     @staticmethod
     def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-        """Return a session factory bound to the given engine."""
-        return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        """Delegate to shared session configuration, retaining the UoW test seam."""
+        return create_session_factory(engine)
 
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         """Initialize with a session factory."""
