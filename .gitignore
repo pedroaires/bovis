@@ -17,7 +17,31 @@ target/
 dist/
 node_modules/
 
+# Python bytecode and tooling caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Python environments, local tools, and packaging
+.venv/
+venv/
+*.egg-info/
+/backend-python/.local/
+/backend-python/build/
+
+# Python coverage reports
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
 # Environment files
+.env
+.env.*
+!.env.example
+!.env.*.example
 .env.local
 .env.*.local
 
