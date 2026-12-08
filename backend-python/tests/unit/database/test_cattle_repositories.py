@@ -159,6 +159,38 @@ class TestSQLAlchemyCattleSearch:
         sql = _compile(statement)
         assert "count" in sql
 
+    async def test_batch_lookup_executes_once_and_returns_every_match(self) -> None:
+        from datetime import date
+
+        session = AsyncMock(spec=AsyncSession)
+        result = MagicMock()
+        rows = [
+            CattleORM(
+                id=identifier, cattle_number=number, breed_id=1,
+                origin="DIRECT_REGISTRATION", registration_date=date(2026, 1, 1),
+                status="ON_FARM", created_at=datetime(2026, 1, 1),
+                updated_at=datetime(2026, 1, 1), version=1,
+            )
+            for identifier, number in [(1, "A1"), (2, "B1"), (3, "A1")]
+        ]
+        result.scalars.return_value.all.return_value = rows
+        session.execute.return_value = result
+        repo = SQLAlchemyCattleRepository(session)
+        grouped = await repo.list_operational_by_numbers([" A1 ", "B1", "A1"])
+        assert {number: [c.id for c in cattle] for number, cattle in grouped.items()} == {
+            "A1": [1, 3], "B1": [2]
+        }
+        session.execute.assert_awaited_once()
+        sql = _compile(session.execute.await_args.args[0])
+        assert "cattle.cattle_number IN ('A1', 'B1')" in sql
+        assert "cattle.status = 'ON_FARM'" in sql and "cattle.archived_at IS NULL" in sql
+        assert "ORDER BY cattle.id" in sql and "LIMIT" not in sql
+
+    async def test_empty_batch_needs_no_query(self) -> None:
+        session = AsyncMock(spec=AsyncSession)
+        assert await SQLAlchemyCattleRepository(session).list_operational_by_numbers([]) == {}
+        session.execute.assert_not_awaited()
+
 
 class TestSQLAlchemyStatusEventRepository:
     """Status event repositories order history deterministically."""

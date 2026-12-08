@@ -11,6 +11,7 @@ import zipfile
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
+from unittest.mock import AsyncMock
 from xml.etree import ElementTree
 
 import pytest
@@ -206,6 +207,32 @@ class TestCattlePerformance:
         assert result["gmd"] is None
         assert result["latest_weight"] == Decimal("300.00")
 
+    async def test_queries_use_bounded_ports_and_keep_complete_count(
+        self, cattle_repo, measured_cattle, clock
+    ) -> None:
+        repo = AsyncMock()
+        latest = _weigh(repo, 1, 100, date(2026, 1, 20), "315.00", clock)
+        previous = _weigh(repo, 99, 100, date(2026, 1, 5), "300.00", clock)
+        repo.get_latest_by_cattle.return_value = latest
+        repo.list_latest_two_by_cattle.return_value = [latest, previous]
+        repo.count_by_cattle.return_value = 500
+        assert (await GetLatestWeight(repo, cattle_repo)(100))["id"] == 1
+        result = await GetCattlePerformance(repo, cattle_repo)(100)
+        assert result["measurement_count"] == 500
+        assert result["previous_weight"] == Decimal("300.00")
+        assert result["gmd"] == Decimal("1.00")
+        repo.list_by_cattle.assert_not_awaited()
+        repo.get_latest_by_cattle.assert_awaited_once_with(100)
+        repo.list_latest_two_by_cattle.assert_awaited_once_with(100)
+        repo.count_by_cattle.assert_awaited_once_with(100)
+
+    async def test_performance_without_measurements(self, cattle_repo, measured_cattle) -> None:
+        result = await GetCattlePerformance(InMemoryWeighingRepository(), cattle_repo)(100)
+        assert result == {
+            "cattle_id": 100, "measurement_count": 0,
+            "latest_weight": None, "latest_date": None, "previous_weight": None, "gmd": None,
+        }
+
 
 class TestGroupedAndHerdSummaries:
     """Grouped and herd summaries are bounded and deterministic."""
@@ -238,6 +265,49 @@ class TestGroupedAndHerdSummaries:
         page = await handler(page=1, size=10)
         assert page["total"] == 1
         assert page["items"][0]["gmd"] == Decimal("0.93")
+
+    async def test_herd_summary_uses_only_requested_page(self, cattle_repo, clock) -> None:
+        repo = AsyncMock()
+        latest = _weigh(repo, 3, 10001, date(2026, 1, 20), "315.00", clock)
+        previous = _weigh(repo, 2, 10001, date(2026, 1, 5), "300.00", clock)
+        repo.herd_summary_page.return_value = ([(latest, previous)], 10001)
+        result = await GetHerdSummary(repo, cattle_repo)(page=501, size=20)
+        assert result == {
+            "total": 10001, "page": 501, "size": 20,
+            "items": [{
+                "cattle_id": 10001, "latest_weight": Decimal("315.00"),
+                "latest_date": "2026-01-20", "gmd": Decimal("1.00"),
+            }],
+        }
+        repo.herd_summary_page.assert_awaited_once_with(offset=10000, limit=20)
+        repo.list_latest_per_cattle.assert_not_awaited()
+        repo.list_previous_per_cattle.assert_not_awaited()
+
+    async def test_fake_herd_pages_beyond_old_cap_and_honors_staged_changes(self, clock) -> None:
+        repo = InMemoryWeighingRepository()
+        for identifier in range(10002, 0, -1):
+            await repo.add(_weigh(repo, identifier, identifier, date(2026, 1, 5), "300", clock))
+        repo.commit()
+        await repo.delete(10002)
+        await repo.add(_weigh(repo, 20000, 10001, date(2026, 1, 20), "315", clock))
+        items, total = await repo.herd_summary_page(offset=10000, limit=20)
+        assert total == 10001
+        assert [(latest.cattle_id, previous.id) for latest, previous in items] == [(10001, 10001)]
+        assert await repo.herd_summary_page(offset=10001, limit=20) == ([], 10001)
+        first, _ = await repo.herd_summary_page(offset=0, limit=2)
+        assert [(latest.cattle_id, previous) for latest, previous in first] == [
+            (1, None), (2, None)
+        ]
+
+    async def test_fake_recent_reads_honor_staged_deletes(self, clock) -> None:
+        repo = InMemoryWeighingRepository()
+        for identifier in [3, 1, 2]:
+            await repo.add(_weigh(repo, identifier, 100, date(2026, 1, identifier), "300", clock))
+        repo.commit()
+        await repo.delete(3)
+        assert (await repo.get_latest_by_cattle(100)).id == 2
+        assert [w.id for w in await repo.list_latest_two_by_cattle(100)] == [2, 1]
+        assert await repo.count_by_cattle(100) == 2
 
 
 class TestMatrixValidation:

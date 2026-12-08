@@ -11,6 +11,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -116,3 +117,66 @@ class TestSetBasedQueries:
         statement = session.execute.await_args.args[0]
         sql = _compile(statement)
         assert "ORDER BY weighings.cattle_id" in sql
+
+    @pytest.mark.parametrize("limit", [1, 2])
+    def test_recent_query_bounds_rows_and_orders_newest_first(self, limit: int) -> None:
+        repo = SQLAlchemyWeighingRepository(AsyncMock(spec=AsyncSession))
+        sql = _compile(repo.recent_query(100, limit=limit))
+        assert "weighings.cattle_id = 100" in sql
+        assert "ORDER BY weighings.recorded_date DESC, weighings.id DESC" in sql
+        assert f"LIMIT {limit}" in sql
+
+    async def test_latest_and_latest_two_execute_bounded_queries(self) -> None:
+        session = AsyncMock(spec=AsyncSession)
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = _orm_weighing()
+        result.scalars.return_value.all.return_value = [_orm_weighing()]
+        session.execute.return_value = result
+        repo = SQLAlchemyWeighingRepository(session)
+        assert (await repo.get_latest_by_cattle(100)).id == 1
+        assert "LIMIT 1" in _compile(session.execute.await_args.args[0])
+        assert len(await repo.list_latest_two_by_cattle(100)) == 1
+        assert "LIMIT 2" in _compile(session.execute.await_args.args[0])
+        result.scalar_one_or_none.return_value = None
+        assert await repo.get_latest_by_cattle(100) is None
+
+    async def test_measurement_count_uses_scalar_aggregate(self) -> None:
+        session = AsyncMock(spec=AsyncSession)
+        session.scalar.return_value = 500
+        repo = SQLAlchemyWeighingRepository(session)
+        assert await repo.count_by_cattle(100) == 500
+        sql = _compile(session.scalar.await_args.args[0])
+        assert "count(*)" in sql and "weighings.cattle_id = 100" in sql
+        session.execute.assert_not_awaited()
+
+    def test_herd_page_limits_ids_before_reading_latest_two(self) -> None:
+        repo = SQLAlchemyWeighingRepository(AsyncMock(spec=AsyncSession))
+        query, count = repo.herd_summary_page_queries(offset=10000, limit=25)
+        sql = _compile(query)
+        assert "SELECT DISTINCT weighings.cattle_id" in sql
+        assert "LIMIT 25 OFFSET 10000" in sql
+        assert "JOIN LATERAL" in sql and "LIMIT 2" in sql
+        assert "weighings.cattle_id = measured_page.cattle_id" in sql
+        assert "ORDER BY measured_page.cattle_id, recent.recorded_date DESC, recent.id DESC" in sql
+        assert "row_number" not in sql
+        count_sql = _compile(count)
+        assert "count(DISTINCT weighings.cattle_id)" in count_sql
+        assert "LIMIT" not in count_sql and "OFFSET" not in count_sql
+
+    async def test_herd_page_groups_only_returned_rows_and_keeps_complete_total(self) -> None:
+        session = AsyncMock(spec=AsyncSession)
+        latest, previous, single = (_orm_weighing(i) for i in [3, 2, 4])
+        latest.recorded_date = date(2026, 1, 20)
+        single.cattle_id = 200
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = [latest, previous, single]
+        session.execute.return_value = result
+        session.scalar.return_value = 10002
+        repo = SQLAlchemyWeighingRepository(session)
+        items, total = await repo.herd_summary_page(offset=10000, limit=2)
+        assert total == 10002
+        assert [(a.id, b.id if b else None) for a, b in items] == [(3, 2), (4, None)]
+        session.execute.assert_awaited_once()
+        session.scalar.assert_awaited_once()
+        result.scalars.return_value.all.return_value = []
+        assert await repo.herd_summary_page(offset=10002, limit=2) == ([], 10002)

@@ -134,6 +134,24 @@ class SQLAlchemyCattleRepository(CattleRepository):
         )
         return [self._domain(row) for row in result.scalars().all()]
 
+    async def list_operational_by_numbers(
+        self, cattle_numbers: Sequence[str]
+    ) -> dict[str, list[Cattle]]:
+        numbers = sorted({number.strip() for number in cattle_numbers})
+        if not numbers:
+            return {}
+        result = await self._session.execute(
+            self._base_query()
+            .where(CattleORM.cattle_number.in_(numbers))
+            .where(CattleORM.status == CattleStatus.ON_FARM.value)
+            .where(CattleORM.archived_at.is_(None))
+            .order_by(CattleORM.id)
+        )
+        grouped: dict[str, list[Cattle]] = {}
+        for row in result.scalars().all():
+            grouped.setdefault(row.cattle_number, []).append(self._domain(row))
+        return grouped
+
     async def add(self, cattle: Cattle) -> None:
         """Stage a cattle record for insertion on the next flush/commit.
 

@@ -77,6 +77,20 @@ class InMemoryWeighingRepository(WeighingRepository):
         weighings = [w for w in self._visible() if w.cattle_id == cattle_id]
         return sorted(weighings, key=lambda w: (w.recorded_date, w.id))
 
+    async def get_latest_by_cattle(self, cattle_id: int) -> Weighing | None:
+        recent = await self.list_latest_two_by_cattle(cattle_id)
+        return recent[0] if recent else None
+
+    async def list_latest_two_by_cattle(self, cattle_id: int) -> list[Weighing]:
+        return sorted(
+            (w for w in self._visible() if w.cattle_id == cattle_id),
+            key=lambda w: (w.recorded_date, w.id),
+            reverse=True,
+        )[:2]
+
+    async def count_by_cattle(self, cattle_id: int) -> int:
+        return sum(w.cattle_id == cattle_id for w in self._visible())
+
     async def list_by_date(self, recorded_date: date) -> list[Weighing]:
         """Return all weighings on one date ordered by cattle ID."""
         weighings = [w for w in self._visible() if w.recorded_date == recorded_date]
@@ -107,17 +121,19 @@ class InMemoryWeighingRepository(WeighingRepository):
                 latest[weighing.cattle_id] = weighing
         return sorted(latest.values(), key=lambda w: w.cattle_id)
 
-    async def list_previous_per_cattle(self) -> list[Weighing]:
-        """Return the second-latest weighing per cattle with two or more."""
+    async def herd_summary_page(
+        self, *, offset: int, limit: int
+    ) -> tuple[list[tuple[Weighing, Weighing | None]], int]:
+        """Page measured cattle, honoring staged changes and deletions."""
         ordered: dict[int, list[Weighing]] = {}
         for weighing in self._visible():
             ordered.setdefault(weighing.cattle_id, []).append(weighing)
-        previous: list[Weighing] = []
-        for weighings in ordered.values():
+        items: list[tuple[Weighing, Weighing | None]] = []
+        for cattle_id in sorted(ordered)[offset : offset + limit]:
+            weighings = ordered[cattle_id]
             ranked = sorted(weighings, key=lambda w: (w.recorded_date, w.id), reverse=True)
-            if len(ranked) >= 2:
-                previous.append(ranked[1])
-        return sorted(previous, key=lambda w: w.cattle_id)
+            items.append((ranked[0], ranked[1] if len(ranked) >= 2 else None))
+        return items, len(ordered)
 
     async def list_all(self, limit: int) -> list[Weighing]:
         """Return up to ``limit`` weighings ordered by date and identifier."""

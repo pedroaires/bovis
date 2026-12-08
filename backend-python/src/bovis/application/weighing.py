@@ -488,8 +488,8 @@ class GetLatestWeight:
         cattle = await self._cattle.get(cattle_id)
         if cattle is None:
             raise CattleNotFoundError("cattle not found")
-        history = await self._weighings.list_by_cattle(cattle_id)
-        return audit_snapshot(history[-1]) if history else None
+        latest = await self._weighings.get_latest_by_cattle(cattle_id)
+        return audit_snapshot(latest) if latest is not None else None
 
 
 class GetWeighingHistory:
@@ -528,9 +528,10 @@ class GetCattlePerformance:
         cattle = await self._cattle.get(cattle_id)
         if cattle is None:
             raise CattleNotFoundError("cattle not found")
-        history = await self._weighings.list_by_cattle(cattle_id)
-        latest = history[-1] if history else None
-        previous = history[-2] if len(history) >= 2 else None
+        recent = await self._weighings.list_latest_two_by_cattle(cattle_id)
+        count = await self._weighings.count_by_cattle(cattle_id)
+        latest = recent[0] if recent else None
+        previous = recent[1] if len(recent) >= 2 else None
         gmd = None
         if latest is not None and previous is not None:
             gmd = calculate_gmd(
@@ -541,7 +542,7 @@ class GetCattlePerformance:
             )
         return {
             "cattle_id": cattle_id,
-            "measurement_count": len(history),
+            "measurement_count": count,
             "latest_weight": latest.weight if latest else None,
             "latest_date": latest.recorded_date.isoformat() if latest else None,
             "previous_weight": previous.weight if previous else None,
@@ -587,17 +588,11 @@ class GetHerdSummary:
     async def __call__(self, *, page: int = 1, size: int = 20) -> dict[str, object]:
         """Return one performance row per measured cattle, paginated."""
         pagination = Pagination(page=page, size=size, max_size=self._max_size)
-        latest_list = await self._weighings.list_latest_per_cattle()
-        previous_map = {
-            weighing.cattle_id: weighing
-            for weighing in await self._weighings.list_previous_per_cattle()
-        }
-        total = len(latest_list)
-        start = (pagination.page - 1) * pagination.size
-        page_items = latest_list[start : start + pagination.size]
+        page_items, total = await self._weighings.herd_summary_page(
+            offset=(pagination.page - 1) * pagination.size, limit=pagination.size
+        )
         items: list[dict[str, object]] = []
-        for latest in page_items:
-            previous = previous_map.get(latest.cattle_id)
+        for latest, previous in page_items:
             gmd = None
             if previous is not None:
                 gmd = calculate_gmd(

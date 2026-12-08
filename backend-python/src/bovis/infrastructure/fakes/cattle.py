@@ -122,6 +122,18 @@ class InMemoryCattleRepository(CattleRepository):
         """Stage a cattle record for commit."""
         self._staged[cattle.id] = deepcopy(cattle)
 
+    async def list_operational_by_numbers(
+        self, cattle_numbers: Sequence[str]
+    ) -> dict[str, list[Cattle]]:
+        numbers = {number.strip() for number in cattle_numbers}
+        grouped: dict[str, list[Cattle]] = {}
+        for cattle in sorted(
+            {**self._committed, **self._staged}.values(), key=lambda cattle: cattle.id
+        ):
+            if cattle.cattle_number in numbers and cattle.is_operational():
+                grouped.setdefault(cattle.cattle_number, []).append(deepcopy(cattle))
+        return grouped
+
     async def list_all(self) -> list[Cattle]:
         """Return all cattle ordered by ID."""
         return sorted(

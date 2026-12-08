@@ -14,11 +14,13 @@ async def check_duplicate_numbers(
     confirmed: bool,
     exclude_ids: Sequence[int] = (),
 ) -> list[dict[str, Any]]:
+    grouped = await cattle.list_operational_by_numbers(sorted(set(numbers)))
+    excluded = set(exclude_ids)
     matches = {
         number: [
             record.id
-            for record in await cattle.list_operational_by_number(number)
-            if record.id not in exclude_ids
+            for record in grouped.get(number, ())
+            if record.id not in excluded
         ]
         for number in sorted(set(numbers))
     }
