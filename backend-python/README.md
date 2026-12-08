@@ -71,7 +71,6 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy src
 uv run python scripts/check_architecture.py src
-uv run python scripts/check_english.py
 
 # Unit tests (no PostgreSQL required)
 uv run pytest
@@ -81,7 +80,6 @@ uv run ruff check . \
   && uv run ruff format --check . \
   && uv run mypy src \
   && uv run python scripts/check_architecture.py src \
-  && uv run python scripts/check_english.py \
   && uv run pytest
 
 # Start the service (requires BOVIS_DATABASE_URL and PostgreSQL)
