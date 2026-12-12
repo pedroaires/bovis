@@ -38,6 +38,9 @@ Compose. Its `--if-missing` mode exits successfully without changing existing
 accounts, so restarting the stack is safe; it never resets or replaces a
 password.
 
+After creating an administrator, use `python -m bovis seed-demo` in development
+to add sample cattle and transaction data for trying the application.
+
 ## Credentials
 
 ### Login

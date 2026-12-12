@@ -10,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from bovis.__main__ import main
 from bovis.config import Environment, Settings
 from bovis.domain.identity import FirstAdminAlreadyExistsError
+from bovis.infrastructure.database.demo_seed import (
+    DemoSeedNotAllowedError,
+    DemoSeedSummary,
+)
 from bovis.infrastructure.database.models import Base
 
 
@@ -266,3 +270,51 @@ class TestBootstrapAdminCommand:
                     "Admin",
                 ],
             )
+
+
+class TestSeedDemoCommand:
+    """The seed-demo command is development-only and leaves existing data intact."""
+
+    def test_seed_demo_refuses_production_before_connecting(self) -> None:
+        settings = Settings(
+            environment=Environment.PRODUCTION,
+            secret_key="a-production-secret-that-is-long-enough-for-use",
+        )
+
+        with (
+            patch("bovis.__main__.load_settings", return_value=settings),
+            patch("bovis.__main__.create_async_engine_from_settings") as engine_factory,
+            pytest.raises(DemoSeedNotAllowedError, match="only be seeded"),
+        ):
+            main(["seed-demo"])
+
+        engine_factory.assert_not_called()
+
+    def test_seed_demo_runs_and_disposes_engine(self) -> None:
+        settings = Settings()
+        engine = MagicMock(spec=AsyncEngine)
+        engine.dispose = AsyncMock()
+        summary = DemoSeedSummary(
+            breeds=2,
+            cattle=8,
+            purchase_transactions=1,
+            sale_transactions=1,
+            weighings=24,
+        )
+
+        with (
+            patch("bovis.__main__.load_settings", return_value=settings),
+            patch(
+                "bovis.__main__.create_async_engine_from_settings",
+                return_value=engine,
+            ),
+            patch(
+                "bovis.__main__.seed_demo_data",
+                new=AsyncMock(return_value=summary),
+            ) as seed_mock,
+        ):
+            result = main(["seed-demo"])
+
+        assert result == 0
+        seed_mock.assert_awaited_once_with(engine, settings)
+        engine.dispose.assert_awaited_once()

@@ -4,6 +4,7 @@ Subcommands:
     serve            Start the uvicorn server (default).
     reset            Drop and recreate the development schema.
     bootstrap-admin  Create the first administrator account.
+    seed-demo        Create repeat-safe development records for trying the app.
 """
 
 from __future__ import annotations
@@ -22,6 +23,10 @@ from bovis.domain.identity import FirstAdminAlreadyExistsError
 from bovis.infrastructure.adapters.clock import SystemClock
 from bovis.infrastructure.adapters.security import PwdlibPasswordHasher
 from bovis.infrastructure.database import reset_database
+from bovis.infrastructure.database.demo_seed import (
+    require_development_environment,
+    seed_demo_data,
+)
 from bovis.infrastructure.database.identity_repositories import (
     SQLAlchemyUserRepository,
 )
@@ -73,6 +78,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--if-missing",
         action="store_true",
         help="succeed without changes when any user account already exists",
+    )
+
+    subparsers.add_parser(
+        "seed-demo",
+        help="create repeat-safe development records for trying the app",
     )
 
     return parser
@@ -145,6 +155,17 @@ async def _bootstrap_admin(
         await engine.dispose()
 
 
+async def _seed_demo(settings: Settings) -> None:
+    """Create development demo records without deleting existing data."""
+    require_development_environment(settings)
+    engine = create_async_engine_from_settings(settings)
+    try:
+        summary = await seed_demo_data(engine, settings)
+        print(summary.format())
+    finally:
+        await engine.dispose()
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
     parser = _build_parser()
@@ -170,6 +191,10 @@ def main(argv: list[str] | None = None) -> int:
                 if_missing=args.if_missing,
             ),
         )
+        return 0
+
+    if command == "seed-demo":
+        asyncio.run(_seed_demo(settings))
         return 0
 
     parser.print_help()

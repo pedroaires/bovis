@@ -85,10 +85,18 @@ uv run ruff check . \
 # Start the service (requires BOVIS_DATABASE_URL and PostgreSQL)
 uv run python -m bovis serve
 
+# Create example development records (requires an active administrator)
+uv run python -m bovis seed-demo
+
 # Reset the development schema after model changes
 # Requires BOVIS_ENVIRONMENT=development and BOVIS_ALLOW_SCHEMA_RESET=true
 uv run python -m bovis reset --yes
 ```
+
+`seed-demo` creates sample breeds, cattle, purchase/sale transactions, and
+weighings using the normal application rules. It only runs in development,
+requires an administrator created with `bootstrap-admin`, and can be repeated
+without duplicating its demo records. It never resets or deletes data.
 
 ## Disposable schema lifecycle
 
