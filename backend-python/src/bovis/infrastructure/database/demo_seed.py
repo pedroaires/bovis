@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from bovis.application.cattle import CreateBreed, RegisterCattleDirectly
 from bovis.application.context import CommandContext
 from bovis.application.transaction import TransactionCommands
+from bovis.application.treatment import CreateMedication, CreateTreatment
 from bovis.application.weighing import CreateWeighingBatch
 from bovis.config import Environment, Settings
 from bovis.domain.cattle import Cattle
@@ -34,6 +35,10 @@ from bovis.infrastructure.database.session import create_session_factory
 from bovis.infrastructure.database.startup import create_database_schema
 from bovis.infrastructure.database.transaction_repositories import (
     SQLAlchemyTransactionRepository,
+)
+from bovis.infrastructure.database.treatment_repositories import (
+    SQLAlchemyMedicationRepository,
+    SQLAlchemyTreatmentRepository,
 )
 from bovis.infrastructure.database.unit_of_work import SQLAlchemyUnitOfWork
 from bovis.infrastructure.database.weighing_repositories import SQLAlchemyWeighingRepository
@@ -76,15 +81,38 @@ PURCHASED_CATTLE: tuple[_PurchasedCattle, ...] = (
     },
 )
 
+HEAD_PURCHASED_CATTLE: tuple[tuple[str, str, int, Decimal], ...] = (
+    ("DEMO-H001", "nelore", 490, Decimal("1250")),
+    ("DEMO-H002", "angus", 460, Decimal("1425")),
+    ("DEMO-H003", "nelore", 520, Decimal("1180")),
+    ("DEMO-H004", "angus", 500, Decimal("1380")),
+)
+
 DIRECTLY_REGISTERED_CATTLE: tuple[tuple[str, str, int, str], ...] = (
     ("DEMO-D001", "nelore", 620, "Young breeding animal"),
     ("DEMO-D002", "angus", 590, "Recently transferred to the herd"),
     ("DEMO-D003", "nelore", 650, "Healthy and growing"),
     ("DEMO-D004", "angus", 610, "Good body condition"),
     ("DEMO-D005", "nelore", 680, "Example animal for the sale workflow"),
+    ("DEMO-D006", "angus", 630, "Growing replacement heifer"),
+    ("DEMO-D007", "nelore", 700, "Pasture-raised young animal"),
+    ("DEMO-D008", "angus", 560, "Breeding program example"),
+    ("DEMO-D009", "nelore", 730, "Healthy finishing animal"),
+    ("DEMO-D010", "angus", 675, "Performance tracking example"),
+    ("DEMO-D011", "nelore", 590, "Young herd-growth example"),
+    ("DEMO-D012", "angus", 640, "Replacement stock example"),
+    ("DEMO-D013", "nelore", 710, "Finishing group example"),
 )
 
-WEIGHING_DAYS_AGO = (90, 45, 7)
+DEMO_MEDICATIONS = (
+    ("demo-ivermectin", "Demo Ivermectin", "DEMO: parasite control example"),
+    ("demo-vitamin", "Demo Vitamin Supplement", "DEMO: nutritional supplement"),
+    ("demo-vaccine", "Demo Clostridial Vaccine", "DEMO: vaccination example"),
+)
+
+# The earliest demo purchase is 120 days ago; all weighing dates must be after
+# cattle enter the herd for lifecycle validation to accept the measurements.
+WEIGHING_DAYS_AGO = (90, 60, 30, 7)
 WEIGHT_START_KG = Decimal("290")
 WEIGHT_STEP_PER_ANIMAL_KG = Decimal("13")
 WEIGHT_STEP_PER_DATE_KG = Decimal("21")
@@ -107,6 +135,8 @@ class DemoSeedSummary:
     purchase_transactions: int = 0
     sale_transactions: int = 0
     weighings: int = 0
+    medications: int = 0
+    treatments: int = 0
 
     def format(self) -> str:
         """Return a short CLI-friendly summary."""
@@ -115,7 +145,8 @@ class DemoSeedSummary:
             f"{self.breeds} breed(s), {self.cattle} cattle, "
             f"{self.purchase_transactions} purchase transaction(s), "
             f"{self.sale_transactions} sale transaction(s), and "
-            f"{self.weighings} weighing(s) created. "
+            f"{self.weighings} weighing(s), {self.medications} medication(s), "
+            f"and {self.treatments} treatment(s) created. "
             "Existing records were left unchanged."
         )
 
@@ -212,6 +243,8 @@ async def seed_demo_data(engine: AsyncEngine, settings: Settings) -> DemoSeedSum
 
         today = clock.current_date()
         purchase_date = today - timedelta(days=120)
+        purchase_transactions_created = 0
+        cattle_created = 0
         missing_purchase_items: list[dict[str, Any]] = []
         for item in PURCHASED_CATTLE:
             existing_animal = await _find_cattle(cattle, item["cattle_number"])
@@ -227,8 +260,6 @@ async def seed_demo_data(engine: AsyncEngine, settings: Settings) -> DemoSeedSum
                     },
                 )
 
-        purchase_transactions_created = 0
-        cattle_created = 0
         if missing_purchase_items:
             await transaction_commands.purchase(
                 _context(actor),
@@ -244,6 +275,33 @@ async def seed_demo_data(engine: AsyncEngine, settings: Settings) -> DemoSeedSum
             )
             purchase_transactions_created = 1
             cattle_created += len(missing_purchase_items)
+            await uow.session.flush()
+
+        missing_head_items: list[dict[str, Any]] = []
+        for number, breed_name, age_days, price in HEAD_PURCHASED_CATTLE:
+            if await _find_cattle(cattle, number) is None:
+                missing_head_items.append(
+                    {
+                        "cattle_number": number,
+                        "breed_id": breed_ids[breed_name],
+                        "birth_date": today - timedelta(days=age_days),
+                        "notes": "DEMO: purchased by head for pricing comparison.",
+                        "unit_price": price,
+                    },
+                )
+        if missing_head_items:
+            await transaction_commands.purchase(
+                _context(actor),
+                idempotency_key="demo-seed-purchase-head-v1",
+                transaction_date=today - timedelta(days=100),
+                pricing_model=PricingModel.BY_HEAD,
+                counterparty="Demo regional ranch",
+                description="DEMO: head-priced purchase batch",
+                adjustment=Decimal("-100"),
+                items=missing_head_items,
+            )
+            purchase_transactions_created += 1
+            cattle_created += len(missing_head_items)
             await uow.session.flush()
 
         register_cattle = RegisterCattleDirectly(
@@ -272,6 +330,10 @@ async def seed_demo_data(engine: AsyncEngine, settings: Settings) -> DemoSeedSum
         cattle_records: list[Cattle] = []
         for item in PURCHASED_CATTLE:
             record = await _find_cattle(cattle, item["cattle_number"])
+            if record is not None:
+                cattle_records.append(record)
+        for number, _breed, _age_days, _price in HEAD_PURCHASED_CATTLE:
+            record = await _find_cattle(cattle, number)
             if record is not None:
                 cattle_records.append(record)
         for cattle_number, _breed, _age_days, _notes in DIRECTLY_REGISTERED_CATTLE:
@@ -312,27 +374,142 @@ async def seed_demo_data(engine: AsyncEngine, settings: Settings) -> DemoSeedSum
                 weighings_created += len(created)
                 await uow.session.flush()
 
-        sale_number = "DEMO-D005"
-        sale_cattle = await _find_cattle(cattle, sale_number)
         sale_transactions_created = 0
-        if sale_cattle is not None and sale_cattle.is_operational():
+        for sale_number, days_ago, pricing_model, sale_weight, price in (
+            ("DEMO-D005", 0, PricingModel.BY_WEIGHT, Decimal("465"), Decimal("9.50")),
+            ("DEMO-D009", 0, PricingModel.BY_HEAD, None, Decimal("2150")),
+            ("DEMO-H004", 0, PricingModel.BY_WEIGHT, Decimal("448"), Decimal("10.10")),
+        ):
+            sale_cattle = await _find_cattle(cattle, sale_number)
+            if sale_cattle is None or not sale_cattle.is_operational():
+                continue
             await transaction_commands.sale(
                 _context(actor),
-                idempotency_key="demo-seed-sale-v1",
-                transaction_date=today,
-                pricing_model=PricingModel.BY_WEIGHT,
+                idempotency_key=f"demo-seed-sale-v2-{sale_number}",
+                transaction_date=today - timedelta(days=days_ago),
+                pricing_model=pricing_model,
                 counterparty="Demo livestock buyer",
-                description="DEMO: example sale used for application walkthrough",
+                description=f"DEMO: sale example for {sale_number}",
                 adjustment=Decimal("0"),
                 items=[
                     {
                         "cattle_id": sale_cattle.id,
-                        "commercial_weight": Decimal("465"),
-                        "unit_price": Decimal("9.50"),
+                        "commercial_weight": sale_weight,
+                        "unit_price": price,
                     },
                 ],
             )
-            sale_transactions_created = 1
+            sale_transactions_created += 1
+
+        medication_repository = SQLAlchemyMedicationRepository(uow.session)
+        medication_ids: dict[str, int] = {}
+        medications_created = 0
+        create_medication = CreateMedication(medication_repository, identifiers, clock, audit)
+        for name, display_name, notes in DEMO_MEDICATIONS:
+            medication = await medication_repository.get_by_name(name)
+            if medication is None:
+                medication = await create_medication(
+                    _context(actor),
+                    name=name,
+                    display_name=display_name,
+                    notes=notes,
+                )
+                medications_created += 1
+            medication_ids[name] = medication.id
+
+        treatment_repository = SQLAlchemyTreatmentRepository(uow.session)
+        create_treatment = CreateTreatment(
+            treatment_repository,
+            medication_repository,
+            cattle,
+            events,
+            identifiers,
+            clock,
+            audit,
+        )
+        treatment_examples = (
+            (
+                "DEMO-D001",
+                110,
+                "DEMO: routine parasite control",
+                "demo-ivermectin",
+                Decimal("1.5"),
+                "mL",
+                "subcutaneous",
+                0,
+            ),
+            (
+                "DEMO-P001",
+                75,
+                "DEMO: vitamin supplementation",
+                "demo-vitamin",
+                Decimal("10"),
+                "mL",
+                "intramuscular",
+                0,
+            ),
+            (
+                "DEMO-H001",
+                60,
+                "DEMO: annual vaccination",
+                "demo-vaccine",
+                Decimal("2"),
+                "mL",
+                "subcutaneous",
+                21,
+            ),
+            (
+                "DEMO-D007",
+                30,
+                "DEMO: parasite control",
+                "demo-ivermectin",
+                Decimal("1.2"),
+                "mL",
+                "subcutaneous",
+                0,
+            ),
+        )
+        treatments_created = 0
+        for (
+            number,
+            days_ago,
+            description,
+            medication_name,
+            dosage,
+            unit,
+            route,
+            withdrawal_days,
+        ) in treatment_examples:
+            treatment_animal = await _find_cattle(cattle, number)
+            if treatment_animal is None:
+                continue
+            treatment_date = today - timedelta(days=days_ago)
+            history = await treatment_repository.list_by_cattle(treatment_animal.id)
+            if any(
+                treatment.description == description
+                and treatment.administration_date == treatment_date
+                for treatment in history
+            ):
+                continue
+            await create_treatment(
+                _context(actor),
+                cattle_id=treatment_animal.id,
+                administration_date=treatment_date,
+                description=description,
+                veterinarian="Dr. Demo Veterinarian",
+                withdrawal_date=(
+                    treatment_date + timedelta(days=withdrawal_days) if withdrawal_days else None
+                ),
+                items=[
+                    {
+                        "medication_id": medication_ids[medication_name],
+                        "dosage": dosage,
+                        "unit": unit,
+                        "route": route,
+                    },
+                ],
+            )
+            treatments_created += 1
 
         summary = DemoSeedSummary(
             breeds=summary.breeds,
@@ -340,6 +517,8 @@ async def seed_demo_data(engine: AsyncEngine, settings: Settings) -> DemoSeedSum
             purchase_transactions=purchase_transactions_created,
             sale_transactions=sale_transactions_created,
             weighings=weighings_created,
+            medications=medications_created,
+            treatments=treatments_created,
         )
 
     return summary

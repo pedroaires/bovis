@@ -11,6 +11,7 @@ from bovis.__main__ import main
 from bovis.config import Environment, Settings
 from bovis.domain.identity import FirstAdminAlreadyExistsError
 from bovis.infrastructure.database.demo_seed import (
+    WEIGHING_DAYS_AGO,
     DemoSeedNotAllowedError,
     DemoSeedSummary,
 )
@@ -275,6 +276,10 @@ class TestBootstrapAdminCommand:
 class TestSeedDemoCommand:
     """The seed-demo command is development-only and leaves existing data intact."""
 
+    def test_demo_weighing_dates_follow_all_demo_purchase_dates(self) -> None:
+        earliest_purchase_days_ago = 120
+        assert all(days_ago < earliest_purchase_days_ago for days_ago in WEIGHING_DAYS_AGO)
+
     def test_seed_demo_refuses_production_before_connecting(self) -> None:
         settings = Settings(
             environment=Environment.PRODUCTION,
@@ -298,8 +303,10 @@ class TestSeedDemoCommand:
             breeds=2,
             cattle=8,
             purchase_transactions=1,
-            sale_transactions=1,
-            weighings=24,
+            sale_transactions=3,
+            weighings=80,
+            medications=3,
+            treatments=4,
         )
 
         with (

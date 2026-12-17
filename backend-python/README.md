@@ -93,8 +93,9 @@ uv run python -m bovis seed-demo
 uv run python -m bovis reset --yes
 ```
 
-`seed-demo` creates sample breeds, cattle, purchase/sale transactions, and
-weighings using the normal application rules. It only runs in development,
+`seed-demo` creates sample breeds, approximately 20 cattle, purchase/sale
+transactions using both pricing models, historical weighings, medications, and
+treatments using the normal application rules. It only runs in development,
 requires an administrator created with `bootstrap-admin`, and can be repeated
 without duplicating its demo records. It never resets or deletes data.
 
